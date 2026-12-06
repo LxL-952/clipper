@@ -25,6 +25,8 @@ pub enum Tab {
     Stats,
     /// Démarrage, administrateur, puce d'encodage, mode étiré, limites connues.
     Advanced,
+    /// Fonctions à l'essai, désactivées par défaut (kills de Valorant).
+    Experimental,
 }
 
 impl Tab {
@@ -38,10 +40,11 @@ impl Tab {
             Tab::Tools => "tools",
             Tab::Stats => "stats",
             Tab::Advanced => "advanced",
+            Tab::Experimental => "experimental",
         }
     }
     pub fn parse(s: &str) -> Option<Tab> {
-        [Tab::Home, Tab::Clip, Tab::Audio, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced].into_iter().find(|t| t.name() == s)
+        [Tab::Home, Tab::Clip, Tab::Audio, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced, Tab::Experimental].into_iter().find(|t| t.name() == s)
     }
 }
 
@@ -164,6 +167,8 @@ pub struct Front {
     pub marks: Option<(PathBuf, Vec<f64>, Vec<f64>)>,
     /// Clips dont les kills ont déjà été demandés (une seule recherche par clip et par lancement).
     pub kills_asked: std::collections::HashSet<PathBuf>,
+    /// Icônes des jeux par (dossier, taille en pixels), pour les miniatures (gameicon.rs).
+    pub game_icons: HashMap<(String, u32), Option<tiny_skia::Pixmap>>,
     pub v_sel: Option<PathBuf>,
     /// Vidéos cochées (Ctrl+clic, Maj+clic, case, Ctrl+A) : supprimées d'un coup.
     pub v_multi: std::collections::HashSet<PathBuf>,
@@ -362,6 +367,7 @@ impl Front {
             game: None,
             marks: None,
             kills_asked: Default::default(),
+            game_icons: Default::default(),
             v_sel: None,
             v_multi: Default::default(),
             v_pending: None,
@@ -465,7 +471,9 @@ impl Front {
     pub fn marks_of_current(&mut self) -> (Vec<f64>, Vec<f64>) {
         let Some(p) = self.cur().map(|v| v.path.clone()) else { return (vec![], vec![]) };
         if self.marks.as_ref().is_none_or(|(q, ..)| *q != p) {
-            let kills = crate::library::read_times(&p, crate::library::KILLS);
+            // Kills : seulement avec l'option expérimentale (Réglages > Expérimental).
+            let exp = self.cfg.experimental_kills;
+            let kills = if exp { crate::library::read_times(&p, crate::library::KILLS) } else { Some(vec![]) };
             if kills.is_none() && crate::highlights::is_valorant(&p) && self.kills_asked.insert(p.clone()) {
                 self.send(Cmd::Video(VideoAct::Kills, p.clone()));
             }
@@ -548,6 +556,7 @@ impl Front {
             Event::Toast { kind, text, path } => {
                 self.toast(kind.name(), text, path.clone());
                 self.game = None; // un clip vient peut-être d'un autre jeu
+                self.game_icons.retain(|_, i| i.is_some()); // icône d'un nouveau jeu : relue
                 if matches!(self.tab, Tab::Videos | Tab::Home) && *kind != ToastKind::Error {
                     self.send(Cmd::Videos);
                 }
@@ -712,6 +721,7 @@ impl Front {
                 Tab::Tools => self.tab_tools(ui, body),
                 Tab::Stats => self.tab_stats(ui, body),
                 Tab::Advanced => self.tab_advanced(ui, body),
+                Tab::Experimental => self.tab_experimental(ui, body),
             }
             self.dock(ui, w, h);
             self.overlays(ui, w, h);
@@ -969,7 +979,7 @@ impl Front {
         }
         // menu du clic droit sur un clip
         if let Some((path, (mx, my))) = self.ctx.clone() {
-            let items: [(&str, &'static str, &str, bool); 10] = [
+            let mut items: Vec<(&str, &'static str, &str, bool)> = vec![
                 ("play", "clip", "Lire ici", false),
                 ("open", "arrow", "Ouvrir avec le lecteur", false),
                 ("open_folder", "folder", "Ouvrir le dossier", false),
@@ -977,12 +987,17 @@ impl Front {
                 ("discord50", "dl", "Pour Discord Nitro (50 Mo)", false),
                 ("vfill", "screen", "Vertical, image entière", false),
                 ("vcrop", "screen", "Vertical, recadré au centre", false),
-                ("high", "b-clip", "Moments forts (kills)", false),
                 ("rename", "pen", "Renommer", false),
                 ("delete", "trash", "Supprimer", true),
             ];
+            // Option expérimentale activée, clip de Valorant : les deux exports « kills », signalés comme tels.
+            if self.cfg.experimental_kills && crate::highlights::is_valorant(&path) {
+                items.insert(7, ("high", "b-clip", "Expérimental : moments forts", false));
+                items.insert(8, ("dkills", "dl", "Expérimental : Discord kills", false));
+                items.insert(9, ("vkills", "screen", "Expérimental : vertical kills", false));
+            }
             let mh = 8.0 + items.len() as f32 * 32.0 + 9.0;
-            let q = r(mx.min(w - 238.0), my.min(h - mh - 8.0).max(8.0), 230.0, mh);
+            let q = r(mx.min(w - 258.0), my.min(h - mh - 8.0).max(8.0), 250.0, mh);
             ui.s.block = Some(q);
             let mut chosen = None;
             ui.overlay(|ui| {
@@ -1019,6 +1034,8 @@ impl Front {
                     "vfill" => self.send(Cmd::Video(VideoAct::Vertical(true), path)),
                     "vcrop" => self.send(Cmd::Video(VideoAct::Vertical(false), path)),
                     "high" => self.send(Cmd::Video(VideoAct::Highlights, path)),
+                    "dkills" => self.send(Cmd::Video(VideoAct::DiscordKills, path)),
+                    "vkills" => self.send(Cmd::Video(VideoAct::VerticalKills, path)),
                     "play" => {
                         self.pick(Some(path));
                         self.player.toggle();

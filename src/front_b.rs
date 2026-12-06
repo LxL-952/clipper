@@ -35,6 +35,19 @@ impl Front {
         w
     }
 
+    /// Vraie icône du jeu du clip (celle de son exe, retenue au premier clip de ce jeu), dans une pastille
+    /// à droite de l'étiquette CLIP / REC. Rien si ce jeu n'a pas encore d'icône.
+    pub(crate) fn game_tag(&mut self, ui: &mut Ui, x: f32, y: f32, clip: &std::path::Path) {
+        let Some(folder) = clip.parent().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().to_string()) else { return };
+        let px = (13.0 * ui.c.s).round() as u32;
+        let bg = hex(0x0a0912);
+        let icon = self.game_icons.entry((folder.clone(), px)).or_insert_with(|| crate::gameicon::load_game(&folder, px, bg));
+        if let Some(img) = icon {
+            ui.c.rrect(r(x, y, 17.0, 17.0), 3.0, bg.a(0.82));
+            ui.c.blit(img.data(), img.width(), img.height(), x + 2.0, y + 2.0);
+        }
+    }
+
     /// Lecteur : image, puis commandes aux couleurs de l'app (barre de position, lecture, vitesse, son, plein écran).
     pub fn player_view(&mut self, ui: &mut Ui, q: R, rad: f32) {
         let now = ui.now;
@@ -395,13 +408,20 @@ impl Front {
                     self.send(Cmd::Video(VideoAct::Vertical(true), path.clone()));
                 }
                 self.tooltip(ui, id("vVert"), qv, "Version TikTok / Shorts (1080x1920), à côté du clip");
-                // Seulement les kills (Valorant), quelques secondes avant et après chacun.
-                if crate::highlights::is_valorant(&path) {
-                    let qh = place(&mut bx, &mut by, Ui::btn_w("Moments forts", true, Btn::N));
-                    if ui.btn(id("vHigh"), qh, "Moments forts", Some("b-clip"), Btn::N) {
-                        self.send(Cmd::Video(VideoAct::Highlights, path.clone()));
+                // Expérimental (Réglages > Expérimental), clips de Valorant : seulement les kills.
+                if self.cfg.experimental_kills && crate::highlights::is_valorant(&path) {
+                    let exps: [(&str, &str, &'static str, VideoAct, &str); 3] = [
+                        ("vVKills", "Vertical kills (exp.)", "screen", VideoAct::VerticalKills, "Expérimental : seulement les kills, en 1080x1920 (TikTok, Shorts), à côté du clip"),
+                        ("vHigh", "Moments forts (exp.)", "b-clip", VideoAct::Highlights, "Expérimental : version courte avec seulement les kills, à côté du clip"),
+                        ("vDKills", "Discord kills (exp.)", "dl", VideoAct::DiscordKills, "Expérimental : seulement les kills, sous 10 Mo, prêts à coller (Ctrl+V)"),
+                    ];
+                    for (key, label, icon, act, tip) in exps {
+                        let q = place(&mut bx, &mut by, Ui::btn_w(label, true, Btn::N));
+                        if ui.btn(id(key), q, label, Some(icon), Btn::N) {
+                            self.send(Cmd::Video(act, path.clone()));
+                        }
+                        self.tooltip(ui, id(key), q, tip);
                     }
-                    self.tooltip(ui, id("vHigh"), qh, "Version courte : seulement les kills, à côté du clip");
                 }
                 let q3 = place(&mut bx, &mut by, Ui::btn_w("Supprimer", true, Btn::G));
                 if ui.btn(id("vDel"), q3, "Supprimer", Some("trash"), Btn::G) {
@@ -475,9 +495,9 @@ impl Front {
             if q.bottom() < vis.y || q.y > vis.bottom() {
                 continue; // hors de la vue : ni dessin ni miniature décodée
             }
-            let (stem, name, rec, secs, date, size, sel, ticked) = {
+            let (path, stem, name, rec, secs, date, size, sel, ticked) = {
                 let v = &self.vids.as_ref().unwrap()[i];
-                (v.stem.clone(), v.name.clone(), v.rec, v.secs, v.date, v.bytes, self.v_sel.as_ref() == Some(&v.path), self.v_multi.contains(&v.path))
+                (v.path.clone(), v.stem.clone(), v.name.clone(), v.rec, v.secs, v.date, v.bytes, self.v_sel.as_ref() == Some(&v.path), self.v_multi.contains(&v.path))
             };
             let sel = sel && self.v_multi.is_empty() || ticked;
             let t = r(q.x, q.y, cw, th);
@@ -500,7 +520,8 @@ impl Front {
             } else {
                 ui.c.outline(t, 5.0, 1.0, if hot { pal::TEXT3 } else { pal::LINE2 });
             }
-            self.badge(ui, t.x + 6.0, t.y + 6.0, rec);
+            let bw = self.badge(ui, t.x + 6.0, t.y + 6.0, rec);
+            self.game_tag(ui, t.x + 10.0 + bw, t.y + 6.0, &path);
             let d = dur(secs);
             let dw = text_w(&d, F::m(11.0, 400)) + 10.0;
             ui.c.rrect(r(t.right() - 6.0 - dw, t.bottom() - 6.0 - 20.0, dw, 20.0), 3.0, hex(0x0a0912).a(0.82));

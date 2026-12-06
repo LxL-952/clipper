@@ -1195,6 +1195,23 @@ impl App {
                     Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
                 });
             }
+            VideoAct::DiscordKills => {
+                self.push(&ev::Event::Toast { kind: Toast::Ok, text: "Expérimental : montage des kills pour Discord…".into(), path: None });
+                let (c, p) = (self.cfg.clone(), path.to_path_buf());
+                // Moments forts d'abord, puis la même copie légère que « Pour Discord », dans le presse-papier.
+                return self.bg(move |_| match highlights::export(&c, &p).and_then(|hl| discord::export(&c, &hl, 10_000_000)) {
+                    Ok((_, size)) => ev::Event::Toast { kind: Toast::Ok, text: format!("Kills prêts pour Discord ({}), copiés. Colle-les dans Discord avec **Ctrl+V**.", front::bytes(size)), path: None },
+                    Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
+                });
+            }
+            VideoAct::VerticalKills => {
+                self.push(&ev::Event::Toast { kind: Toast::Ok, text: "Expérimental : montage des kills en vertical…".into(), path: None });
+                let (c, p) = (self.cfg.clone(), path.to_path_buf());
+                return self.bg(move |_| match highlights::export(&c, &p).and_then(|hl| discord::vertical(&c, &hl, true)) {
+                    Ok(out) => ev::Event::Toast { kind: Toast::Clip, text: "Kills en vertical prêts (TikTok, Shorts), à côté du clip.".into(), path: Some(out) },
+                    Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
+                });
+            }
             VideoAct::Kills => {
                 // Clip ouvert dans le lecteur, kills jamais cherchés : en fond, puis la fenêtre relit ses traits.
                 let (c, p) = (self.cfg.clone(), path.to_path_buf());

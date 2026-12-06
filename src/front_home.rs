@@ -24,7 +24,7 @@ fn last_words(s: u32) -> String {
 const NAV: [(Tab, &str, &str, &[(Tab, &str)]); 5] = [
     (Tab::Home, "Accueil", "home", &[]),
     (Tab::Videos, "Vidéos", "video", &[]),
-    (Tab::Clip, "Réglages", "sliders", &[(Tab::Clip, "Capture"), (Tab::Audio, "Son"), (Tab::Advanced, "Raccourcis et système")]),
+    (Tab::Clip, "Réglages", "sliders", &[(Tab::Clip, "Capture"), (Tab::Audio, "Son"), (Tab::Advanced, "Raccourcis et système"), (Tab::Experimental, "Expérimental")]),
     (Tab::Stats, "FPS", "perf", &[]),
     (Tab::Tools, "Outils", "tools", &[(Tab::Tools, "Nettoyage"), (Tab::Drivers, "Pilotes")]),
 ];
@@ -306,7 +306,8 @@ impl Front {
                 let tq = r(hero.right() - 12.0 - tw, hero.y + 12.0, tw, 24.0);
                 ui.c.rrect(tq, 12.0, Col(10, 9, 18, 200));
                 ui.c.text_in(tq, 0, &tag, F::s(11.5, 600), pal::TEXT);
-                self.badge(ui, hero.x + 14.0, hero.y + 14.0, *rec);
+                let bw = self.badge(ui, hero.x + 14.0, hero.y + 14.0, *rec);
+                self.game_tag(ui, hero.x + 18.0 + bw, hero.y + 14.0, path);
                 // Titre et actions, sur le fond sombre du bas.
                 let by = hero.bottom() - 18.0 - 34.0;
                 ui.c.text_cut(hero.x + 20.0, by - 66.0, 30.0, hero.w - 40.0, name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a), F::s(22.0, 750).ls(-0.02), pal::WHITE);
@@ -423,7 +424,8 @@ impl Front {
                 self.tile(ui, q, stem, 12.0, pal::BODY);
                 scrim(ui, q, 0.5, 12.0);
                 ui.c.border(q, 12.0, 1.0, if hot { pal::TEXT3 } else { pal::LINE });
-                self.badge(ui, q.x + 8.0, q.y + 8.0, *rec);
+                let bw = self.badge(ui, q.x + 8.0, q.y + 8.0, *rec);
+                self.game_tag(ui, q.x + 12.0 + bw, q.y + 8.0, path);
                 let d = dur(*secs);
                 let dw = text_w(&d, F::m(11.0, 600)) + 14.0;
                 let dq = r(q.right() - 8.0 - dw, q.y + 8.0, dw, 20.0);
@@ -438,6 +440,32 @@ impl Front {
         if let Some(p) = pick {
             self.select_tab(Tab::Videos);
             self.pick(Some(p));
+        }
+    }
+}
+
+impl Front {
+    /// Réglages > Expérimental : fonctions à l'essai, désactivées par défaut, clairement signalées.
+    pub fn tab_experimental(&mut self, ui: &mut Ui, body: R) {
+        let (x, w) = (body.x + 20.0, (body.w - 40.0).min(760.0));
+        let mut y = body.y + 20.0;
+        let tag = "EXPÉRIMENTAL";
+        let f = F::s(11.0, 700);
+        let tq = r(x, y, text_w(tag, f) + 20.0, 22.0);
+        ui.c.rrect(tq, 11.0, pal::WARN.a(0.14));
+        ui.c.border(tq, 11.0, 1.0, pal::WARN.a(0.5));
+        ui.c.text_in(tq, 0, tag, f, pal::WARN);
+        y += 34.0;
+        ui.c.text(x, y, 28.0, "Fonctions à l'essai", F::s(18.0, 700).ls(-0.01), pal::TEXT);
+        y += 32.0;
+        y += ui.hint(x, y, w, "Elles peuvent se tromper, changer ou disparaître. Désactivées par défaut : rien ne change tant que vous ne les activez pas.");
+        y += 18.0;
+        let on = self.cfg.experimental_kills;
+        let hint = "Après chaque clip de Valorant, Clipper cherche le bandeau de kill sur l'image enregistrée : jamais dans le jeu, aucun risque avec Vanguard. Le lecteur montre un trait rouge à chaque kill, et trois boutons apparaissent dans Mes vidéos : « Moments forts » (une version courte avec seulement les kills, à côté du clip), « Discord kills » (les kills sous 10 Mo, prêts à coller) et « Vertical kills » (les kills en 1080x1920). « Pour Discord » et « Vertical » restent inchangés : tout le clip.";
+        let (hit, _) = self.sw_row(ui, id("experimental_kills"), x, y, w, "Repérer les kills (Valorant)", hint, on, false);
+        if hit {
+            self.set("experimental_kills", serde_json::json!(!on));
+            self.marks = None; // traits rouges affichés ou retirés tout de suite
         }
     }
 }

@@ -4,10 +4,11 @@ use std::path::PathBuf;
 /// Réglages appliqués sans relancer la capture (aucun trou dans le buffer). Une seule liste pour la fenêtre
 /// et pour main.rs : avant, deux copies divergeaient (« mic_muted » instantané pour l'une, relance pour l'autre).
 /// Volumes, boost et sourdine du micro : appliqués en direct par le mélangeur audio (audio::Audio::levels).
-pub const LIVE: [&str; 28] = [
+pub const LIVE: [&str; 29] = [
     "driver_branch", "out_dir", "container", "overlay_mode", "overlay_items", "overlay_corner", "overlay_size", "overlay_opacity", "overlay_refresh_ms",
     "overlay_gpus", "overlay_graphs", "intro", "sounds", "update_check", "delete_permanent", "delete_confirm", "key_clip", "key_rec", "key_bar",
     "key_overlay", "admin_mode", "minimize_to_tray", "key_clipping", "key_mark", "mic_muted", "game_volume", "mic_volume", "mic_boost_db",
+    "experimental_kills",
 ];
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -96,6 +97,8 @@ pub struct Config {
     pub admin_mode: bool,
     /// Bouton « – » : la fenêtre va dans la zone de notification (près de l'horloge) au lieu de la barre des tâches.
     pub minimize_to_tray: bool,
+    /// Expérimental : kills de Valorant repérés sur l'image des clips (traits rouges, moments forts).
+    pub experimental_kills: bool,
 }
 
 impl Default for Config {
@@ -149,6 +152,7 @@ impl Default for Config {
             mic_denoise: false,
             admin_mode: false,
             minimize_to_tray: true,
+            experimental_kills: false,
         }
     }
 }

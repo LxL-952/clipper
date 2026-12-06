@@ -72,14 +72,21 @@ fn icon_bgra(exe: &std::path::Path) -> Option<Vec<u8>> {
     }
 }
 
-/// Jeu du dernier clip (`folder` : son dossier, `pid` : son processus). Écrit seulement s'il a changé.
+/// Icône d'un jeu donné, gardée pour toujours : « jeux\<dossier>.bgra » (miniatures de Mes vidéos).
+fn game_file(folder: &str) -> PathBuf {
+    crate::config::dir().join("jeux").join(format!("{folder}.bgra"))
+}
+
+/// Jeu du dernier clip (`folder` : son dossier, `pid` : son processus). Écrit seulement ce qui manque.
 pub fn remember(folder: &str, pid: u32) {
     let (txt, img) = files();
-    if std::fs::read_to_string(&txt).is_ok_and(|t| t.trim() == folder) && img.exists() {
+    let per_game = game_file(folder);
+    let same = std::fs::read_to_string(&txt).is_ok_and(|t| t.trim() == folder) && img.exists();
+    let _ = std::fs::write(&txt, folder);
+    if same && per_game.exists() {
         return;
     }
     let Some(px) = exe_path(pid).and_then(|p| icon_bgra(&p)) else {
-        let _ = std::fs::write(&txt, folder);
         let _ = std::fs::remove_file(&img);
         return;
     };
@@ -87,34 +94,47 @@ pub fn remember(folder: &str, pid: u32) {
     data.extend_from_slice(&SIZE.to_le_bytes());
     data.extend_from_slice(&SIZE.to_le_bytes());
     data.extend_from_slice(&px);
+    let _ = std::fs::create_dir_all(per_game.parent().unwrap_or(&img));
+    let _ = std::fs::write(&per_game, &data);
     let _ = std::fs::write(&img, data);
-    let _ = std::fs::write(&txt, folder);
+}
+
+/// Icône du jeu `folder` (dossier du clip), si ce jeu a déjà été clippé : posée sur `bg`, à la taille `px`.
+pub fn load_game(folder: &str, px: u32, bg: crate::gfx::Col) -> Option<tiny_skia::Pixmap> {
+    decode(&std::fs::read(game_file(folder)).ok()?, px, bg)
 }
 
 /// Nom du dernier jeu clippé et son icône posée sur `bg` (opaque, prête pour `Canvas::blit`), à la taille `px`.
 pub fn load(px: u32, bg: crate::gfx::Col) -> Option<(String, Option<tiny_skia::Pixmap>)> {
     let (txt, img) = files();
     let name = std::fs::read_to_string(txt).ok()?.trim().to_string();
+    // Dernier jeu d'avant les icônes par jeu : son icône devient aussi la sienne (une seule copie).
+    if !name.is_empty() && !game_file(&name).exists() && img.exists() {
+        let _ = std::fs::create_dir_all(game_file(&name).parent().unwrap_or(&img));
+        let _ = std::fs::copy(&img, game_file(&name));
+    }
     if name.is_empty() {
         return None;
     }
-    let icon = std::fs::read(img).ok().and_then(|b| {
-        let w = u32::from_le_bytes(b.get(0..4)?.try_into().ok()?);
-        let h = u32::from_le_bytes(b.get(4..8)?.try_into().ok()?);
-        let src = b.get(8..8 + (w * h * 4) as usize)?;
-        let mut pm = tiny_skia::Pixmap::new(w, h)?;
-        // Mélange sur la couleur de fond (le tampon de la fenêtre est en BGRA, comme l'icône).
-        let c = [bg.2, bg.1, bg.0];
-        for (d, s) in pm.data_mut().chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-            let a = u32::from(s[3]);
-            for k in 0..3 {
-                d[k] = ((u32::from(s[k]) * a + u32::from(c[k]) * (255 - a)) / 255) as u8;
-            }
-            d[3] = 255;
+    Some((name, std::fs::read(img).ok().and_then(|b| decode(&b, px, bg))))
+}
+
+/// Fichier d'icône (8 octets de taille puis BGRA) mélangé sur `bg` et mis à `px` de côté.
+fn decode(b: &[u8], px: u32, bg: crate::gfx::Col) -> Option<tiny_skia::Pixmap> {
+    let w = u32::from_le_bytes(b.get(0..4)?.try_into().ok()?);
+    let h = u32::from_le_bytes(b.get(4..8)?.try_into().ok()?);
+    let src = b.get(8..8 + (w * h * 4) as usize)?;
+    let mut pm = tiny_skia::Pixmap::new(w, h)?;
+    // Mélange sur la couleur de fond (le tampon de la fenêtre est en BGRA, comme l'icône).
+    let c = [bg.2, bg.1, bg.0];
+    for (d, s) in pm.data_mut().chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        let a = u32::from(s[3]);
+        for k in 0..3 {
+            d[k] = ((u32::from(s[k]) * a + u32::from(c[k]) * (255 - a)) / 255) as u8;
         }
-        if px == w { Some(pm) } else { crate::gfx::fit_cover(&pm, px, px) }
-    });
-    Some((name, icon))
+        d[3] = 255;
+    }
+    if px == w { Some(pm) } else { crate::gfx::fit_cover(&pm, px, px) }
 }
 
 #[cfg(test)]

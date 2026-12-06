@@ -62,7 +62,7 @@ fn idle_tabs_do_not_redraw() {
     let none = Input { mouse: (-1.0, -1.0), ..Default::default() };
     let mut c = Canvas::new(1110, 690, 1.0);
     let mut busy = vec![];
-    for tab in [Tab::Home, Tab::Clip, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced] {
+    for tab in [Tab::Home, Tab::Clip, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced, Tab::Experimental] {
         f.select_tab(tab);
         let mut st = UiState::default();
         let t0 = std::time::Instant::now();
@@ -107,7 +107,9 @@ fn every_tab() {
     f.tab = Tab::Advanced;
     shot(&mut f, "advanced", 1110, if open { 1500 } else { 900 }, 1.0, &none);
     // Taille minimale de la fenêtre, 125 % : barre latérale et onglet, rien ne se chevauche.
-    shot(&mut f, "advanced-min", 1313, 700, 1.25, &none);
+    shot(&mut f, "advanced-min", 1313, 750, 1.25, &none);
+    f.tab = Tab::Experimental;
+    shot(&mut f, "experimental", 1110, 690, 1.0, &none);
     // Nouvelle version : page imposée, à la taille minimale et en grand, puis avec un échec réseau.
     f.update = Some("1.3.0".into());
     shot(&mut f, "update-min", 1313, 700, 1.25, &none);
