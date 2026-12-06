@@ -145,6 +145,14 @@ fn loud_moments(cfg: &Config, clip: &Path) -> Vec<f64> {
         })
         .collect();
     let found = peaks(&db, 0.25);
+    // Partage accepté : seulement le volume, un nombre en dB par quart de seconde (aucun son, aucune voix), et
+    // les moments trouvés en tête : de quoi régler les seuils pour tous les jeux.
+    if cfg.share_detection == Some(true) {
+        let txt = format!("# moments {found:?}
+{}", db.iter().map(|d| format!("{d:.0}
+")).collect::<String>());
+        keep_shared("son", "niveaux.txt", txt.as_bytes());
+    }
     crate::log(&format!("moments forts (son) : {} dans {}", found.len(), clip.display()));
     found
 }
@@ -181,12 +189,17 @@ fn peaks(db: &[f32], step: f64) -> Vec<f64> {
 /// score (« 042-…pgm »), dans « partage » à côté de la configuration. Rien d'autre : ni image entière, ni son,
 /// ni nom de clip. 500 au plus, les plus anciens partent.
 fn keep_sample(px: &[u8], score: f32, i: usize) {
+    let mut data = format!("P5 {N} {N} 255\n").into_bytes();
+    data.extend_from_slice(px);
+    keep_shared(&format!("{:03}", score.clamp(0.0, 999.0) as u32), &format!("{i}.pgm"), &data);
+}
+
+/// Écrit un extrait partagé « <préfixe>-<instant>-<suite> » dans « partage », 500 au plus (les plus anciens partent).
+fn keep_shared(prefix: &str, suffix: &str, data: &[u8]) {
     let dir = crate::config::dir().join("partage");
     let _ = std::fs::create_dir_all(&dir);
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    let mut data = format!("P5 {N} {N} 255\n").into_bytes();
-    data.extend_from_slice(px);
-    let _ = std::fs::write(dir.join(format!("{:03}-{stamp}-{i}.pgm", score.clamp(0.0, 999.0) as u32)), data);
+    let _ = std::fs::write(dir.join(format!("{prefix}-{stamp}-{suffix}")), data);
     let mut files: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
     if files.len() > 500 {
         files.sort_by_key(|p| p.file_name().and_then(|n| n.to_str()).and_then(|n| n.split('-').nth(1)).and_then(|s| s.parse::<u128>().ok()).unwrap_or(0));

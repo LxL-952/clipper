@@ -326,18 +326,15 @@ impl Front {
                 self.tile(ui, hero, stem, 16.0, pal::BODY);
                 scrim(ui, hero, 0.38, 16.0);
                 ui.c.border(hero, 16.0, 1.0, if hot { pal::LINE2 } else { pal::LINE });
-                // Étiquette en haut : depuis quand, durée.
-                let tag = format!("Dernier clip · {} · {}", when(*date), dur(*secs));
-                let tw = text_w(&tag, F::s(11.5, 600)) + 18.0;
-                let tq = r(hero.right() - 12.0 - tw, hero.y + 12.0, tw, 24.0);
-                ui.c.rrect(tq, 12.0, Col(10, 9, 18, 200));
-                ui.c.text_in(tq, 0, &tag, F::s(11.5, 600), pal::TEXT);
+                // En haut : CLIP / REC et l'icône du jeu.
                 let bw = self.badge(ui, hero.x + 14.0, hero.y + 14.0, *rec);
                 self.game_tag(ui, hero.x + 18.0 + bw, hero.y + 14.0, path);
                 // Titre et actions, sur le fond sombre du bas.
                 let by = hero.bottom() - 18.0 - 34.0;
                 ui.c.text_cut(hero.x + 20.0, by - 66.0, 30.0, hero.w - 40.0, name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a), F::s(22.0, 750).ls(-0.02), pal::WHITE);
-                ui.c.text_cut(hero.x + 20.0, by - 36.0, 18.0, hero.w - 40.0, &bytes(*size), F::s(12.5, 400), pal::TEXT2);
+                // Quand, combien de temps, quelle taille : sous le titre (avant : un cadran en haut à droite de l'image).
+                let meta = format!("Dernier clip · {} · {} · {}", when(*date), dur(*secs), bytes(*size));
+                ui.c.text_cut(hero.x + 20.0, by - 36.0, 18.0, hero.w - 40.0, &meta, F::s(12.5, 400), pal::TEXT2);
                 let mut bx = hero.x + 20.0;
                 let mut act = None;
                 let acts = [("Lire", Some("play"), Btn::P), ("Pour Discord", Some("dl"), Btn::N), ("Vertical", Some("screen"), Btn::N), ("Supprimer", Some("trash"), Btn::N)];
@@ -503,7 +500,7 @@ impl Front {
             ("experimental_kills", "Repérer les moments forts", "Valorant : le bandeau de kill sur l'image (précis). Autres jeux : les pics du son, tirs, buts, cris (approximatif). Un trait rouge par moment dans le lecteur.", self.cfg.experimental_kills),
             ("exp_discord_kills", "Pour Discord : seulement les kills", "Le bouton « Pour Discord » ne garde que les kills, 4 s avant et 2 s après chacun, avec coupures, sous 10 Mo.", self.cfg.exp_discord_kills),
             ("exp_vertical_kills", "Vertical : seulement les kills", "Le bouton « Vertical » fait de même en 1080x1920 pour TikTok et Shorts.", self.cfg.exp_vertical_kills),
-            ("share_detection", "Aider à améliorer la détection", "Garde seulement un petit carré gris de 80×80 pixels autour du bandeau de kill, avec son score : jamais la vidéo, jamais le son, jamais ton pseudo.", self.cfg.share_detection == Some(true)),
+            ("share_detection", "Aider à améliorer la détection", "Pour repérer les moments importants dans tous les jeux. Garde seulement, sur Valorant, un petit carré gris de 80×80 autour du bandeau de kill, et sur les autres jeux le volume (un nombre par quart de seconde) : jamais la vidéo, le son ni ton pseudo.", self.cfg.share_detection == Some(true)),
         ];
         for (i, (key, title, hint, v)) in rows.into_iter().enumerate() {
             if i > 0 {
@@ -591,7 +588,7 @@ impl Front {
         ui.c.border(r(0.0, 0.0, w, h), 0.0, 1.0, hex(0x35304c));
         crate::gfx::logo(ui.c, 22.0, 17.0, 22.0, 1.0, tiny_skia::Transform::identity());
         ui.c.text(52.0, 13.0, 30.0, "Clipper", F::s(15.0, 700).ls(-0.01), pal::TEXT);
-        let q = r(((w - 560.0) / 2.0).round(), ((h - 430.0) / 2.0).round(), 560.0, 430.0);
+        let q = r(((w - 600.0) / 2.0).round(), ((h - 480.0) / 2.0).round(), 600.0, 480.0);
         ui.c.shadow(q, 16.0, 18.0, 30.0, pal::BLACK.a(0.5));
         ui.c.rrect(q, 16.0, pal::PANEL);
         ui.c.border(q, 16.0, 1.0, pal::LINE2);
@@ -600,12 +597,12 @@ impl Front {
         let centered = |ui: &mut Ui, y: f32, lh: f32, t: &str, f: F, col: Col| {
             ui.c.text(q.x + ((q.w - text_w(t, f)) / 2.0).round(), y, lh, t, f, col);
         };
-        centered(ui, q.y + 76.0, 30.0, "Aide Clipper à mieux repérer tes kills", F::s(21.0, 700).ls(-0.01), pal::TEXT);
-        centered(ui, q.y + 108.0, 20.0, "Une seule question, ta réponse se change à tout moment.", F::s(13.0, 400), pal::TEXT3);
+        centered(ui, q.y + 76.0, 30.0, "Aide Clipper à trouver tes meilleurs moments", F::s(21.0, 700).ls(-0.01), pal::TEXT);
+        centered(ui, q.y + 108.0, 20.0, "Dans tous tes jeux : kills, buts, éliminations, clutchs.", F::s(13.0, 400), pal::TEXT3);
         let rows: [(&'static str, Col, &str); 3] = [
-            ("check", pal::OK, "**Ce qui est gardé :** un petit carré gris de 80×80 pixels autour du bandeau de kill, avec son score. Rien d'autre."),
-            ("x", pal::REC, "**Jamais :** la vidéo, le son, ton micro, ton pseudo, le nom de tes clips."),
-            ("flask", pal::SIGNAL, "**Pourquoi :** plus il y a d'exemples, plus la détection des kills est juste, pour tout le monde. Modifiable dans **Expérimental**."),
+            ("flask", pal::SIGNAL, "**Pourquoi dire oui :** Clipper apprend à repérer tout seul les moments importants : les kills sur **Valorant**, les buts sur **Rocket League**, les éliminations sur **Fortnite**, les rounds sur **CS2**… Plus il y a d’exemples, plus tes **Moments forts**, tes clips **Discord** et **TikTok** gardent les bonnes actions."),
+            ("check", pal::OK, "**Ce qui est gardé :** sur Valorant, un petit carré gris de 80×80 pixels autour du bandeau de kill. Sur les autres jeux, seulement le **volume** (un nombre par quart de seconde), jamais le son."),
+            ("x", pal::REC, "**Jamais :** la vidéo, le son, ta voix, ton pseudo, le nom de tes clips. Ta réponse se change à tout moment dans **Expérimental**."),
         ];
         let mut y = q.y + 146.0;
         for (icon, col, text) in rows {
