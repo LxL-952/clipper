@@ -423,7 +423,7 @@ impl BarUi {
                     pick = Some(i);
                 }
                 let th = r(cell.x + 4.0, cell.y + 4.0, 150.0, 84.0);
-                ui.c.rrect(th, 5.0, hex(0x0c0f0b));
+                ui.c.rrect(th, 5.0, hex(0x0e0c15));
                 let (pw, ph) = ((th.w * ui.c.s).round() as u32, (th.h * ui.c.s).round() as u32);
                 if let Some(img) = self.thumb(&stem, pw, ph, false) {
                     ui.c.blit(img.data(), img.width(), img.height(), th.x, th.y);

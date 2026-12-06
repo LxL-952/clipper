@@ -121,7 +121,9 @@ fn wav(s: Sound) -> Vec<u8> {
 /// Joue le son tout de suite (asynchrone). Les WAV restent en mémoire : PlaySound les lit pendant la lecture.
 pub fn play(s: Sound) {
     use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
-    static CACHE: [OnceLock<Vec<u8>>; 5] = [const { OnceLock::new() }; 5];
+    // Taille tirée du dernier son : un son ajouté ne peut plus dépasser (l'intro, 6e, plantait au lancement).
+    const N: usize = Sound::Intro as usize + 1;
+    static CACHE: [OnceLock<Vec<u8>>; N] = [const { OnceLock::new() }; N];
     let buf = CACHE[s as usize].get_or_init(|| wav(s));
     unsafe { PlaySoundW(buf.as_ptr() as _, std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
 }

@@ -881,10 +881,11 @@ impl Front {
         }
         // (Pas en administrateur : bandeau de l'accueil, voir front_home.rs.)
         // bandeau des réglages
-        let mut bottom = h - 16.0;
+        // Au-dessus du dock (avant : collées en bas, elles le recouvraient en fenêtre étroite).
+        let mut bottom = h - crate::front_home::DOCK_H - 4.0;
         if let Some((t, hint, _)) = self.save_msg.clone() {
             let bw = (28.0 + text_w(&t, F::s(13.0, 600)).max(text_w(&hint, F::s(12.0, 400)))).ceil();
-            let q = r(w - 16.0 - bw, h - 16.0 - 54.0, bw, 54.0);
+            let q = r(w - 16.0 - bw, bottom - 54.0, bw, 54.0);
             ui.overlay(|ui| {
                 ui.c.shadow(q, 10.0, 8.0, 14.0, pal::BLACK.a(0.45));
                 ui.c.rrect(q, 10.0, pal::RAISE);
@@ -927,7 +928,7 @@ impl Front {
             ui.cover(q);
             let (close, view) = ui.overlay(|ui| {
                 ui.c.shadow(q, 8.0, 8.0, 14.0, pal::BLACK.a(0.5 * alpha));
-                ui.c.rrect(q, 8.0, hex(0x151a14).a(0.97 * alpha));
+                ui.c.rrect(q, 8.0, hex(0x1c1a28).a(0.97 * alpha));
                 ui.c.border(q, 8.0, 1.0, hex(0x3e385a).a(alpha));
                 ui.led(q.x + 17.5, q.y + 22.0, 7.0, if err { pal::REC } else { pal::OK }.a(alpha));
                 ui.c.text(q.x + 33.0, q.y + 12.0, 20.0, title, F::s(14.0, 600), pal::TEXT.a(alpha));

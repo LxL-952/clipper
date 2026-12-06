@@ -91,7 +91,7 @@ pub fn export(cfg: &Config, clip: &Path, max_bytes: u64) -> Result<(PathBuf, u64
             c.args(["-filter_complex", &amix(tracks), "-map", "[a]"]);
             c.args(["-c:a", "aac", "-b:a", &format!("{}k", p.audio_kbps), "-ac", "2"]);
         }
-        c.args(["-vf", &format!("scale=-2:{}:flags=lanczos,fps={}", p.height, p.fps)]);
+        c.args(["-vf", &format!("scale=trunc(iw*sar/2)*2:ih,setsar=1,scale=-2:{}:flags=lanczos,fps={}", p.height, p.fps)]);
         c.args(encoder_args(cfg, p.video_kbps));
         c.args(["-movflags", "+faststart", "-y"]).arg(&out);
         if !crate::capture::run_now(c) {
@@ -115,11 +115,11 @@ pub fn export(cfg: &Config, clip: &Path, max_bytes: u64) -> Result<(PathBuf, u64
 /// millisecondes par image au lieu d'un flou en pleine définition.
 fn vertical_graph(fill: bool, tracks: usize) -> String {
     let v = if fill {
-        "[0:v:0]split[a][b];[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.08,scale=1080:1920[bg];\
+        "[0:v:0]scale=trunc(iw*sar/2)*2:ih,setsar=1,split[a][b];[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=8:2,eq=brightness=-0.08,scale=1080:1920[bg];\
          [b]scale=1080:-2:flags=lanczos[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,fps=60[v]"
             .to_string()
     } else {
-        "[0:v:0]crop=ih*9/16:ih,scale=1080:1920:flags=lanczos,fps=60[v]".to_string()
+        "[0:v:0]scale=trunc(iw*sar/2)*2:ih,setsar=1,crop=ih*9/16:ih,scale=1080:1920:flags=lanczos,fps=60[v]".to_string()
     };
     if tracks == 0 { v } else { format!("{v};{}", amix(tracks)) }
 }
@@ -146,7 +146,7 @@ pub fn vertical(cfg: &Config, clip: &Path, fill: bool) -> Result<PathBuf, String
     }
     // Qualité constante, sans viser une taille : 12 Mb/s au plus, largement assez pour du 1080x1920.
     let q: Vec<&str> = if cfg.encoder.contains("nvenc") {
-        vec!["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0", "-maxrate", "12M", "-bufsize", "24M"]
+        vec!["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "21", "-b:v", "0", "-maxrate", "12M", "-bufsize", "24M"]
     } else if cfg.encoder.contains("amf") {
         vec!["-c:v", "h264_amf", "-quality", "quality", "-rc", "qvbr", "-qvbr_quality_level", "23", "-maxrate", "12M"]
     } else {

@@ -133,10 +133,10 @@ impl Front {
         rx -= 16.0;
         if self.cfg.clipping {
             let rec = if self.recording { "Arrêter le REC" } else { "REC" };
-            let bw = Ui::btn_w(rec, false, Btn::N);
+            let bw = Ui::btn_w(rec, true, Btn::N);
             rx -= bw;
             let q = r(rx, wy, bw, 32.0);
-            if ui.btn(id("top-rec"), q, rec, None, if self.recording { Btn::D } else { Btn::N }) {
+            if ui.btn(id("top-rec"), q, rec, Some("rec"), if self.recording { Btn::D } else { Btn::N }) {
                 self.send(Cmd::Rec);
             }
             let tip = format!("Enregistre toute une partie ({})", self.hk[1].clone().unwrap_or_default());

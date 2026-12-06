@@ -472,7 +472,7 @@ impl Front {
             let sel = sel && self.v_multi.is_empty() || ticked;
             let t = r(q.x, q.y, cw, th);
             let hot = ui.hot(q);
-            ui.c.rrect(t, 5.0, hex(0x0c1210));
+            ui.c.rrect(t, 5.0, hex(0x0e0c15));
             let (pw, ph) = ((t.w * ui.c.s).round() as u32, (t.h * ui.c.s).round() as u32);
             let drawn = match self.thumb(&stem, pw, ph) {
                 Some(img) => {
