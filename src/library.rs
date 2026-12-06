@@ -192,6 +192,16 @@ pub fn clip_name(game: &str, rec: bool, t: (u16, u16, u16, u16, u16)) -> String 
     format!("{game}{} {d:02}-{mo:02}-{y:04} {h:02}h{mi:02}", if rec { " REC" } else { "" })
 }
 
+/// Titre lisible d'un clip nommé par Clipper : « VALORANT 06-12-2026 22h15 » -> « VALORANT » (la date et
+/// l'heure sont affichées à part). Tout autre nom reste tel quel.
+pub fn clip_title(stem: &str) -> &str {
+    let mut it = stem.rsplitn(3, ' ');
+    let (time, date, game) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
+    let is_time = time.len() == 5 && time.as_bytes()[2] == b'h';
+    let is_date = date.len() == 10 && date.as_bytes()[2] == b'-' && date.as_bytes()[5] == b'-';
+    if is_time && is_date && !game.is_empty() { game } else { stem }
+}
+
 /// Un REC, d'après son nom (ancien « REC 2026-… » ou nouveau « Jeu REC 06-… »).
 pub fn is_rec(stem: &str) -> bool {
     stem.starts_with("REC ") || stem.contains(" REC ")
@@ -254,6 +264,13 @@ pub fn move_into_clipper_dir(out: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_titles_drop_the_date_shown_elsewhere() {
+        assert_eq!(super::clip_title("VALORANT 06-12-2026 22h15"), "VALORANT");
+        assert_eq!(super::clip_title("Rocket League REC 06-12-2026 22h15"), "Rocket League REC");
+        assert_eq!(super::clip_title("Mon super clip"), "Mon super clip");
+    }
 
     #[test]
     fn clip_names_carry_the_game_and_the_date() {

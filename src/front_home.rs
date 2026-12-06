@@ -331,7 +331,7 @@ impl Front {
                 self.game_tag(ui, hero.x + 18.0 + bw, hero.y + 14.0, path);
                 // Titre et actions, sur le fond sombre du bas.
                 let by = hero.bottom() - 18.0 - 34.0;
-                ui.c.text_cut(hero.x + 20.0, by - 66.0, 30.0, hero.w - 40.0, name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a), F::s(22.0, 750).ls(-0.02), pal::WHITE);
+                ui.c.text_cut(hero.x + 20.0, by - 66.0, 30.0, hero.w - 40.0, crate::library::clip_title(name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a)), F::s(22.0, 750).ls(-0.02), pal::WHITE);
                 // Quand, combien de temps, quelle taille : sous le titre (avant : un cadran en haut à droite de l'image).
                 let meta = format!("Dernier clip · {} · {} · {}", when(*date), dur(*secs), bytes(*size));
                 ui.c.text_cut(hero.x + 20.0, by - 36.0, 18.0, hero.w - 40.0, &meta, F::s(12.5, 400), pal::TEXT2);
@@ -580,7 +580,7 @@ impl Front {
 }
 
 impl Front {
-    /// Page plein écran, une seule fois (comme la page de mise à jour) : partager ou non les extraits de
+    /// Page plein écran (comme la page de mise à jour), reposée à chaque version sans « oui » : partager ou non les extraits de
     /// détection. Rien n'est gardé ni envoyé avant la réponse ; modifiable ensuite dans Expérimental.
     pub fn share_page(&mut self, ui: &mut Ui, w: f32, h: f32) {
         ui.c.rect(r(0.0, 0.0, w, h), pal::GROUND);
@@ -588,7 +588,7 @@ impl Front {
         ui.c.border(r(0.0, 0.0, w, h), 0.0, 1.0, hex(0x35304c));
         crate::gfx::logo(ui.c, 22.0, 17.0, 22.0, 1.0, tiny_skia::Transform::identity());
         ui.c.text(52.0, 13.0, 30.0, "Clipper", F::s(15.0, 700).ls(-0.01), pal::TEXT);
-        let q = r(((w - 600.0) / 2.0).round(), ((h - 480.0) / 2.0).round(), 600.0, 480.0);
+        let q = r(((w - 660.0) / 2.0).round(), ((h - 530.0) / 2.0).round().max(36.0), 660.0, 530.0);
         ui.c.shadow(q, 16.0, 18.0, 30.0, pal::BLACK.a(0.5));
         ui.c.rrect(q, 16.0, pal::PANEL);
         ui.c.border(q, 16.0, 1.0, pal::LINE2);
@@ -599,12 +599,13 @@ impl Front {
         };
         centered(ui, q.y + 76.0, 30.0, "Aide Clipper à trouver tes meilleurs moments", F::s(21.0, 700).ls(-0.01), pal::TEXT);
         centered(ui, q.y + 108.0, 20.0, "Dans tous tes jeux : kills, buts, éliminations, clutchs.", F::s(13.0, 400), pal::TEXT3);
-        let rows: [(&'static str, Col, &str); 3] = [
-            ("flask", pal::SIGNAL, "**Pourquoi dire oui :** Clipper apprend à repérer tout seul les moments importants : les kills sur **Valorant**, les buts sur **Rocket League**, les éliminations sur **Fortnite**, les rounds sur **CS2**… Plus il y a d’exemples, plus tes **Moments forts**, tes clips **Discord** et **TikTok** gardent les bonnes actions."),
-            ("check", pal::OK, "**Ce qui est gardé :** sur Valorant, un petit carré gris de 80×80 pixels autour du bandeau de kill. Sur les autres jeux, seulement le **volume** (un nombre par quart de seconde), jamais le son."),
-            ("x", pal::REC, "**Jamais :** la vidéo, le son, ta voix, ton pseudo, le nom de tes clips. Ta réponse se change à tout moment dans **Expérimental**."),
+        let rows: [(&'static str, Col, &str); 4] = [
+            ("flask", pal::SIGNAL, "**Pourquoi on te demande :** sur **Valorant**, Clipper lit déjà le bandeau de kill à l’image, c’est précis. Sur les autres jeux, il devine encore au son, et il rate des actions. Pour reconnaître les buts sur **Rocket League**, les éliminations sur **Fortnite** ou les rounds sur **CS2**, il lui faut beaucoup de vrais exemples."),
+            ("play", pal::SIGNAL, "**Ce que tu y gagnes :** des **Moments forts** qui gardent les bonnes actions et coupent les temps morts, des clips **Discord** et **TikTok** prêts à poster. Plus on est nombreux à aider, plus la détection s’améliore vite, pour tout le monde."),
+            ("check", pal::OK, "**Ce qui est gardé, sur ton PC :** sur Valorant, un petit carré gris de 80×80 pixels autour du bandeau de kill. Sur les autres jeux, seulement le **volume** (un nombre par quart de seconde). L’analyse attend la fin de ta partie : ton jeu ne ralentit pas."),
+            ("x", pal::REC, "**Jamais :** la vidéo, le son, ta voix, ton pseudo, le nom de tes clips. Tu changes d’avis quand tu veux dans **Expérimental**."),
         ];
-        let mut y = q.y + 146.0;
+        let mut y = q.y + 144.0;
         for (icon, col, text) in rows {
             ui.c.rrect(r(x, y, 26.0, 26.0), 8.0, col.a(0.14));
             ui.c.icon(icon, x + 5.0, y + 5.0, 16.0, col);
@@ -614,11 +615,11 @@ impl Front {
         }
         let bw = ((cw - 12.0) / 2.0).floor();
         let by = q.bottom() - 36.0 - 46.0;
-        if ui.btn(id("share-yes"), r(x, by, bw, 46.0), "Oui, j'aide", Some("check"), Btn::P) {
-            self.set("share_detection", serde_json::json!(true));
-        }
-        if ui.btn(id("share-no"), r(x + bw + 12.0, by, bw, 46.0), "Non merci", None, Btn::N) {
-            self.set("share_detection", serde_json::json!(false));
+        let yes = ui.btn(id("share-yes"), r(x, by, bw, 46.0), "Oui, j'aide", Some("check"), Btn::P);
+        let no = ui.btn(id("share-no"), r(x + bw + 12.0, by, bw, 46.0), "Non merci", None, Btn::N);
+        if yes || no {
+            self.set("share_detection", serde_json::json!(yes));
+            self.set("share_asked", serde_json::json!(env!("CARGO_PKG_VERSION")));
         }
         // Glisser la fenêtre : appui hors de l'encadré.
         if ui.i.pressed && ui.s.active == 0 && !q.has(ui.i.mouse) && self.intro.is_none() {

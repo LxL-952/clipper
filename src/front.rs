@@ -711,8 +711,9 @@ impl Front {
         if let Some(v) = self.update.clone() {
             // Nouvelle version publiée : page imposée, ni onglets ni raccourcis tant qu'elle n'est pas installée.
             self.update_page(ui, w, h, &v);
-        } else if self.cfg.share_detection.is_none() {
-            // Première ouverture : la question du partage, en plein écran (comme la page de mise à jour).
+        } else if self.cfg.share_detection != Some(true) && self.cfg.share_asked != env!("CARGO_PKG_VERSION") {
+            // Question du partage en plein écran (comme la page de mise à jour) : au premier lancement, puis à
+            // chaque nouvelle version tant que la réponse n'est pas « oui ».
             self.share_page(ui, w, h);
         } else if self.fullscreen && (self.tab == Tab::Videos || (self.tab == Tab::Home && self.home_play)) {
             // Vidéo en grand écran : le lecteur occupe toute la fenêtre.
