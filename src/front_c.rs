@@ -77,7 +77,7 @@ impl Front {
         // Positions arrondies au pixel : texte net pendant et après le glissement de l'aperçu.
         let ax = ui.anim(id("ov-x"), tx, 0.3).round();
         let ay = ui.anim(id("ov-y"), ty, 0.3).round();
-        ui.c.rrect(r(ax, ay, bw, bh), 3.0, hex(0x080a08).a(self.cfg.overlay_opacity));
+        ui.c.rrect(r(ax, ay, bw, bh), 3.0, hex(0x0a0912).a(self.cfg.overlay_opacity));
         for (i, (k, (a, b, hi))) in rows.iter().enumerate() {
             let ry = ay + 5.0 + i as f32 * lh;
             ui.c.text(ax + 7.0, ry, lh, a, f, pal::TEXT2);

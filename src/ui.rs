@@ -202,7 +202,7 @@ pub fn open<T: 'static>(kind: Kind, target: &EventLoopWindowTarget<T>) -> Option
     use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows};
     let mut wb = WindowBuilder::new().with_title("Clipper").with_decorations(false).with_window_icon(tao::window::Icon::from_resource(1, None).ok()).with_visible(false);
     wb = match kind {
-        Kind::Main => wb.with_inner_size(LogicalSize::new(1110.0, 660.0)).with_min_inner_size(LogicalSize::new(1050.0, 560.0)),
+        Kind::Main => wb.with_inner_size(LogicalSize::new(1110.0, 690.0)).with_min_inner_size(LogicalSize::new(1050.0, 600.0)),
         Kind::Bar => wb.with_inner_size(LogicalSize::new(BAR_W, BAR_H)).with_always_on_top(true).with_skip_taskbar(true).with_focused(false).with_resizable(false).with_undecorated_shadow(false),
     };
     let window = wb.build(target).ok()?;

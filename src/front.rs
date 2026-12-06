@@ -209,7 +209,6 @@ pub struct Front {
     /// Miniatures pas encore faites (créées en tâche de fond après le clip) : dernier essai et nombre d'essais.
     thumb_miss: HashMap<String, (Instant, u8)>,
     thumb_wait: bool,
-    pub t_start: Instant,
 }
 
 pub const HK: [(&str, &str, &str); 6] = [
@@ -392,7 +391,6 @@ impl Front {
             thumb_more: false,
             thumb_miss: HashMap::new(),
             thumb_wait: false,
-            t_start: now,
             cfg,
         }
     }
@@ -691,9 +689,9 @@ impl Front {
             self.player_view(ui, r(0.0, 0.0, w, h), 0.0);
         } else {
             self.titlebar(ui, w);
-            // Barre latérale à gauche, l'onglet à droite (même largeur qu'avant pour les onglets à deux colonnes).
-            self.rail(ui, r(1.0, 51.0, crate::front_home::RAIL_W, h - 52.0));
-            let body = r(1.0 + crate::front_home::RAIL_W, 51.0, w - 2.0 - crate::front_home::RAIL_W, h - 52.0);
+            // Corps entre la barre du haut et le dock ; Réglages et Outils commencent par leurs pilules.
+            let (top, dock) = (crate::front_home::TOP_H, crate::front_home::DOCK_H);
+            let body = self.group_pills(ui, r(1.0, top, w - 2.0, h - top - dock));
             self.sub_on = None; // chaque onglet déclare ses sous-onglets en se dessinant
             match self.tab {
                 Tab::Home => self.tab_home(ui, body),
@@ -705,9 +703,10 @@ impl Front {
                 Tab::Stats => self.tab_stats(ui, body),
                 Tab::Advanced => self.tab_advanced(ui, body),
             }
+            self.dock(ui, w, h);
             self.overlays(ui, w, h);
             ui.popups();
-            ui.c.border(r(0.0, 0.0, w, h), 0.0, 1.0, hex(0x333d30));
+            ui.c.border(r(0.0, 0.0, w, h), 0.0, 1.0, hex(0x35304c));
         }
         self.intro_layer(ui, w, h);
         if let Some(t) = self.closing {
@@ -855,52 +854,12 @@ impl Front {
     }
 
     fn titlebar(&mut self, ui: &mut Ui, w: f32) {
-        let c = &mut *ui.c;
-        // Barre de 51 px (avant 45) : les onglets ne touchent plus le filet, contenu centré (+3 px).
-        c.rect(r(1.0, 50.0, w - 2.0, 1.0), pal::LINE);
-        // Fond de la barre de titre au-dessus de la barre latérale, de la même couleur qu'elle.
-        c.rect(r(1.0, 1.0, crate::front_home::RAIL_W, 49.0), pal::GROUND);
-        crate::gfx::logo(c, 17.0, 15.0, 20.0, 1.0, tiny_skia::Transform::identity());
-        let x = 44.0 + c.text(44.0, 4.0, 44.0, "Clipper", F::s(14.5, 700).ls(-0.01), pal::TEXT) + 7.0;
-        c.text(x, 5.0, 44.0, env!("CARGO_PKG_VERSION"), F::s(11.5, 500), pal::OFF);
-        // (Onglets : dans la barre latérale, voir front_home.rs.)
-        // côté droit, de droite à gauche
-        let mut rx = w - 1.0 - 6.0 - 36.0;
-        let q = r(rx, 9.0, 36.0, 32.0);
-        if ui.wbtn(id("wClose"), q, "x", true) && self.closing.is_none() {
-            self.flush();
-            self.player.pause();
-            self.closing = Some(ui.now);
-        }
-        self.tooltip(ui, id("wClose"), q, "Fermer");
-        // Agrandir / restaurer : la fenêtre occupe l'écran où elle se trouve, barre des tâches comprise
-        // (tao s'arrête à la zone de travail), à n'importe quelle mise à l'échelle.
-        rx -= 4.0 + 36.0;
-        let q = r(rx, 9.0, 36.0, 32.0);
-        if ui.wbtn(id("wMax"), q, if self.maximized { "restore" } else { "max" }, false) {
-            self.toggle_max();
-        }
-        self.tooltip(ui, id("wMax"), q, if self.maximized { "Restaurer (F11)" } else { "Agrandir (F11)" });
-        rx -= 4.0 + 36.0;
-        let q = r(rx, 9.0, 36.0, 32.0);
-        if ui.wbtn(id("wMin"), q, "min", false) {
-            self.send(Cmd::Minimize);
-        }
-        self.tooltip(ui, id("wMin"), q, "Réduire");
-        if self.recording {
-            let secs = self.rec_t0.elapsed().as_secs();
-            let t = format!("{:02}:{:02}", secs / 60, secs % 60);
-            let tw = text_w("REC ", F::s(12.0, 400)) + text_w(&t, F::m(12.0, 400));
-            rx -= 14.0 + tw + 14.0;
-            let blink = (self.t_start.elapsed().as_millis() % 1600) < 800;
-            ui.led(rx + 3.5, 26.0, 7.0, pal::REC.a(if blink { 1.0 } else { 0.35 }));
-            let x2 = rx + 14.0 + ui.c.text(rx + 14.0, 4.0, 44.0, "REC ", F::s(12.0, 400), hex(0xffd9d5));
-            ui.c.text(x2, 4.0, 44.0, &t, F::m(12.0, 400), hex(0xffd9d5));
-        }
+        // Logo, état, jeu, Clip, REC, boutons de fenêtre : voir front_home.rs.
+        self.top_bar(ui, w);
         // (Nouvelle version : plus de bandeau ici, voir `update_page`.)
         // Glisser la fenêtre : appui dans la barre de titre, hors de tout contrôle. Double-clic : agrandir /
         // restaurer, comme une fenêtre de Windows.
-        if ui.i.pressed && ui.s.active == 0 && ui.i.mouse.1 < 50.0 && ui.i.mouse.1 >= 0.0 && ui.s.popup.is_none() && self.intro.is_none() {
+        if ui.i.pressed && ui.s.active == 0 && ui.i.mouse.1 < crate::front_home::TOP_H && ui.i.mouse.1 >= 0.0 && ui.s.popup.is_none() && self.intro.is_none() {
             if ui.i.dbl {
                 self.toggle_max();
             } else {
@@ -969,7 +928,7 @@ impl Front {
             let (close, view) = ui.overlay(|ui| {
                 ui.c.shadow(q, 8.0, 8.0, 14.0, pal::BLACK.a(0.5 * alpha));
                 ui.c.rrect(q, 8.0, hex(0x151a14).a(0.97 * alpha));
-                ui.c.border(q, 8.0, 1.0, hex(0x3a4537).a(alpha));
+                ui.c.border(q, 8.0, 1.0, hex(0x3e385a).a(alpha));
                 ui.led(q.x + 17.5, q.y + 22.0, 7.0, if err { pal::REC } else { pal::OK }.a(alpha));
                 ui.c.text(q.x + 33.0, q.y + 12.0, 20.0, title, F::s(14.0, 600), pal::TEXT.a(alpha));
                 let spa: Vec<_> = sp.iter().map(|s| crate::gfx::Span { c: s.c.a(alpha), ..s.clone() }).collect();
@@ -1097,7 +1056,7 @@ impl Front {
     fn update_page(&mut self, ui: &mut Ui, w: f32, h: f32, v: &str) {
         ui.c.rect(r(0.0, 0.0, w, h), pal::GROUND);
         ui.c.glow(w / 2.0, h / 2.0, 360.0, pal::SIGNAL.a(0.08));
-        ui.c.border(r(0.0, 0.0, w, h), 0.0, 1.0, hex(0x333d30));
+        ui.c.border(r(0.0, 0.0, w, h), 0.0, 1.0, hex(0x35304c));
         // Logo en haut à droite.
         let lf = F::s(15.0, 700).ls(-0.01);
         let lx = w - 24.0 - text_w("Clipper", lf) - 30.0;

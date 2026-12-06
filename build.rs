@@ -1,4 +1,4 @@
-//! Logo : trombone orange brillant dessiné ici (pas de fichier image dans le dépôt), puis
+//! Logo : trombone violet brillant dessiné ici (pas de fichier image dans le dépôt), puis
 //! - clipper.ico à côté de l'exe (pour l'installateur),
 //! - ressource d'icône n° 1 liée dans l'exe (Explorateur, barre des tâches, zone de notification),
 //! - ressource de version n° 1 (éditeur, description, version lus dans Cargo.toml).
@@ -7,9 +7,9 @@ use std::path::PathBuf;
 
 // Pas de 256 px : +260 Ko pour un affichage que Windows obtient en agrandissant 64 px.
 const SIZES: [usize; 7] = [16, 20, 24, 32, 40, 48, 64];
-/// Orange de l'interface (--signal), du creux au reflet.
-const DARK: [f32; 3] = [196.0, 74.0, 6.0];
-const LIGHT: [f32; 3] = [255.0, 168.0, 88.0];
+/// Violet de l'interface (--signal), du creux au reflet.
+const DARK: [f32; 3] = [91.0, 63.0, 224.0];
+const LIGHT: [f32; 3] = [210.0, 200.0, 255.0];
 /// Demi-épaisseur du fil, repère 24x24.
 const HW: f32 = 1.05;
 

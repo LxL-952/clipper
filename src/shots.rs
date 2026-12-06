@@ -60,7 +60,7 @@ fn idle_tabs_do_not_redraw() {
     f.admin_note_closed = true;
     f.on(&Event::Videos(vec![]));
     let none = Input { mouse: (-1.0, -1.0), ..Default::default() };
-    let mut c = Canvas::new(1110, 660, 1.0);
+    let mut c = Canvas::new(1110, 690, 1.0);
     let mut busy = vec![];
     for tab in [Tab::Home, Tab::Clip, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced] {
         f.select_tab(tab);
@@ -97,7 +97,7 @@ fn every_tab() {
     } else {
         f.folds.clear();
     }
-    let tall = if open { 3300 } else { 660 };
+    let tall = if open { 3300 } else { 690 };
     f.tab = Tab::Clip;
     shot(&mut f, "clip", 1110, tall, 1.0, &none);
     f.tab = Tab::Stats;
@@ -116,7 +116,7 @@ fn every_tab() {
     (f.update, f.upd_err) = (None, None);
     f.tab = Tab::Audio;
     f.levels = (0.55, 0.3);
-    shot(&mut f, "audio", 1110, if open { 1100 } else { 660 }, 1.0, &none);
+    shot(&mut f, "audio", 1110, if open { 1100 } else { 690 }, 1.0, &none);
     f.tab = Tab::Videos;
     let items: Vec<Video> = (0..7u64)
         .map(|i| Video {
@@ -132,18 +132,18 @@ fn every_tab() {
         })
         .collect();
     f.on(&Event::Videos(items));
-    shot(&mut f, "videos", 1110, 660, 1.0, &none);
+    shot(&mut f, "videos", 1110, 690, 1.0, &none);
     // Accueil, avec les vidéos ci-dessus et le bandeau « pas en administrateur ».
     f.tab = Tab::Home;
-    shot(&mut f, "home", 1110, 660, 1.0, &none);
-    shot(&mut f, "home-min", 1313, 700, 1.25, &none);
+    shot(&mut f, "home", 1110, 690, 1.0, &none);
+    shot(&mut f, "home-min", 1313, 750, 1.25, &none);
     f.cfg.clipping = false;
     f.admin_note_closed = true;
-    shot(&mut f, "home-off", 1110, 660, 1.0, &none);
+    shot(&mut f, "home-off", 1110, 690, 1.0, &none);
     f.cfg.clipping = true;
     f.tab = Tab::Drivers;
     f.on(&Event::Driver { status: "update".into(), installed: "621.01".into(), latest: "626.14".into(), error: String::new() });
-    shot(&mut f, "drivers", 1110, 660, 1.0, &none);
+    shot(&mut f, "drivers", 1110, 690, 1.0, &none);
     f.tab = Tab::Tools;
     f.on(&Event::Clean(vec![
         CleanScan { id: "temp".into(), name: "Fichiers temporaires".into(), bytes: 1_840_000_000, files: 4213, admin: false, default: true, warn: String::new() },
@@ -151,7 +151,7 @@ fn every_tab() {
     ]));
     f.on(&Event::Ram { before: 4_100_000_000, after: 9_600_000_000, total: 16_000_000_000 });
     f.on(&Event::Toast { kind: Toast::Clip, text: "Clip enregistré · 3 min 00 s".into(), path: Some(r"C:\Users\Joueur\Videos\Clipper\Clip.mp4".into()) });
-    shot(&mut f, "tools", 1110, 660, 1.0, &none);
+    shot(&mut f, "tools", 1110, 690, 1.0, &none);
     // Mise à l'échelle 150 % : mêmes proportions, texte net.
     f.tab = Tab::Clip;
     f.toasts.clear();

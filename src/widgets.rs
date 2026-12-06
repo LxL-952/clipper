@@ -243,17 +243,22 @@ impl<'a> Ui<'a> {
         let (bg, line, fg) = match (st.kind, hot) {
             (BtnKind::Normal, false) => (pal::RAISE, pal::LINE2, pal::TEXT),
             (BtnKind::Normal, true) => (pal::RAISE_H, pal::BTN_LINE_H, pal::TEXT),
-            (BtnKind::Primary, false) => (pal::SIGNAL, pal::SIGNAL, pal::SIGNAL_INK),
-            (BtnKind::Primary, true) => (hex(0xff9150), hex(0xff9150), pal::SIGNAL_INK),
+            // Contour de la couleur d'accent sur un fond teinté (pas un aplat) : lisible aussi posé sur une image.
+            (BtnKind::Primary, false) => (pal::SIGNAL.a(0.16), pal::SIGNAL, pal::SIGNAL_TEXT),
+            (BtnKind::Primary, true) => (pal::SIGNAL.a(0.28), pal::SIGNAL_TEXT, pal::WHITE),
             (BtnKind::Ghost, false) => (Col(0, 0, 0, 0), Col(0, 0, 0, 0), pal::TEXT2),
             (BtnKind::Ghost, true) => (pal::RAISE, Col(0, 0, 0, 0), pal::TEXT),
             (BtnKind::Danger, false) => (hex(0x3a1814), hex(0x6b2a22), hex(0xffc9c2)),
             (BtnKind::Danger, true) => (hex(0x4a1d18), hex(0x86342a), hex(0xffc9c2)),
         };
         let o = if st.disabled { 0.45 } else { 1.0 };
-        self.c.rrect(q, 5.0, bg.a(o));
-        self.c.border(q, 5.0, 1.0, line.a(o));
-        if st.kind != BtnKind::Ghost {
+        let primary = st.kind == BtnKind::Primary;
+        if primary {
+            self.c.rrect(q, 8.0, pal::PANEL.a(0.85 * o));
+        }
+        self.c.rrect(q, if primary { 8.0 } else { 5.0 }, bg.a(o));
+        self.c.border(q, if primary { 8.0 } else { 5.0 }, if primary { 1.5 } else { 1.0 }, line.a(o));
+        if st.kind != BtnKind::Ghost && !primary {
             // Reflet d'un pixel en haut (inset 0 1px 0).
             let hl = if st.kind == BtnKind::Primary { 0.25 } else { 0.04 };
             self.c.rect(r(q.x + 2.0, q.y + 1.0, q.w - 4.0, 1.0), pal::WHITE.a(hl * o));
@@ -293,7 +298,7 @@ impl<'a> Ui<'a> {
         self.c.border(q, 5.0, 1.0, pal::LINE2.mix(pal::SIGNAL, t).a(o));
         let k = r(x + 3.0 + 20.0 * t, y + 3.0, 18.0, 18.0);
         self.c.rrect(r(k.x, k.y + 1.0, k.w, k.h), 3.0, pal::BLACK.a(0.35 * o));
-        self.c.grad(k, 3.0, true, &[(0.0, hex(0x58654f).mix(hex(0xffa066), t).a(o)), (1.0, hex(0x3d4838).mix(pal::SIGNAL, t).a(o))]);
+        self.c.grad(k, 3.0, true, &[(0.0, hex(0x5c557a).mix(hex(0xb8a9ff), t).a(o)), (1.0, hex(0x413b5d).mix(pal::SIGNAL, t).a(o))]);
         let la = (0.35 - 0.10 * t) * o;
         self.c.rect(r(k.x + 6.0, k.y, 1.0, 18.0), pal::BLACK.a(la));
         self.c.rect(r(k.x + 10.0, k.y, 1.0, 18.0), pal::BLACK.a(la));
@@ -449,8 +454,8 @@ impl<'a> Ui<'a> {
         self.c.rrect(r(track.x, track.y, track.w * t, 4.0), 1.0, pal::SIGNAL);
         let k = r(q.x + (q.w - 12.0) * t, q.cy() - 11.0, 12.0, 22.0);
         self.c.rrect(r(k.x, k.y + 2.0, k.w, k.h), 3.0, pal::BLACK.a(0.4));
-        self.c.grad(k, 3.0, true, &[(0.0, hex(0x3e4a3a)), (1.0, hex(0x2a3327))]);
-        self.c.border(k, 3.0, 1.0, hex(0x56634f));
+        self.c.grad(k, 3.0, true, &[(0.0, hex(0x433d60)), (1.0, hex(0x2d2a42))]);
+        self.c.border(k, 3.0, 1.0, hex(0x5a5378));
         self.c.rect(r(k.x + 5.0, k.y + 1.0, 1.0, 20.0), pal::TEXT);
         out
     }
@@ -472,7 +477,7 @@ impl<'a> Ui<'a> {
         if on {
             self.c.rrect(q, 5.0, pal::RAISE.a(o));
         }
-        self.c.border(q, 5.0, 1.0, if on { hex(0x56634f) } else { pal::LINE2 }.a(o));
+        self.c.border(q, 5.0, 1.0, if on { hex(0x5a5378) } else { pal::LINE2 }.a(o));
         let b = r(x + 11.0, y + 11.0, 10.0, 10.0);
         if on {
             self.c.rrect(b, 2.0, pal::SIGNAL.a(o));

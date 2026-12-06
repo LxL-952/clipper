@@ -29,7 +29,7 @@ impl Front {
         let t = if rec { "REC" } else { "CLIP" };
         let f = F::s(10.0, 600).ls(0.1);
         let w = 6.0 + 5.0 + 5.0 + text_w(t, f) + 5.0;
-        ui.c.rrect(r(x, y, w, 17.0), 3.0, hex(0x080a08).a(0.82));
+        ui.c.rrect(r(x, y, w, 17.0), 3.0, hex(0x0a0912).a(0.82));
         ui.led(x + 8.5, y + 8.5, 5.0, if rec { pal::REC } else { pal::SIGNAL });
         ui.c.text(x + 16.0, y + 0.5, 17.0, t, f, pal::TEXT);
         w
@@ -82,7 +82,7 @@ impl Front {
         let mut used = false;
         if a > 0.01 {
             let old = ui.c.set_clip(Some(q.inter(&ui.c.clip_rect())));
-            ui.c.grad(pc, 0.0, true, &[(0.0, hex(0x080b08).a(0.0)), (0.55, hex(0x080b08).a(0.88 * a)), (1.0, hex(0x080b08).a(0.88 * a))]);
+            ui.c.grad(pc, 0.0, true, &[(0.0, hex(0x0a0912).a(0.0)), (0.55, hex(0x0a0912).a(0.88 * a)), (1.0, hex(0x0a0912).a(0.88 * a))]);
             // barre de position
             let sk = r(pc.x + px, pc.y + pt, pc.w - 2.0 * px, 18.0);
             let hot = ui.hot(sk) || ui.s.active == id("pSeek");
@@ -493,7 +493,7 @@ impl Front {
             self.badge(ui, t.x + 6.0, t.y + 6.0, rec);
             let d = dur(secs);
             let dw = text_w(&d, F::m(11.0, 400)) + 10.0;
-            ui.c.rrect(r(t.right() - 6.0 - dw, t.bottom() - 6.0 - 20.0, dw, 20.0), 3.0, hex(0x080a08).a(0.82));
+            ui.c.rrect(r(t.right() - 6.0 - dw, t.bottom() - 6.0 - 20.0, dw, 20.0), 3.0, hex(0x0a0912).a(0.82));
             ui.c.text(t.right() - 1.0 - dw, t.bottom() - 26.0, 20.0, &d, F::m(11.0, 400), pal::TEXT);
             ui.c.text_cut(q.x, t.bottom() + 6.0, 18.0, cw, &name, F::s(12.5, 500), pal::TEXT);
             ui.c.text_cut(q.x, t.bottom() + 30.0, 17.0, cw, &format!("{} · {}", when(date), bytes(size)), F::m(11.5, 400), pal::TEXT3);
@@ -501,7 +501,7 @@ impl Front {
             let boxed = hot || !self.v_multi.is_empty();
             let cb = r(t.right() - 6.0 - 18.0, t.y + 6.0, 18.0, 18.0);
             if boxed {
-                ui.c.rrect(cb.inset(-3.0), 4.0, hex(0x080a08).a(0.7));
+                ui.c.rrect(cb.inset(-3.0), 4.0, hex(0x0a0912).a(0.7));
             }
             // Souris sur la case : la carte ne réagit pas. Avant, la carte (appelée après) reprenait l'appui :
             // cliquer la case ouvrait la vidéo au lieu de la cocher.
@@ -564,8 +564,8 @@ impl Front {
             let q = r(x, y, w, ph);
             ui.c.rrect(q, 7.0, pal::BODY);
             ui.c.border(q, 7.0, 1.0, pal::LINE2);
-            ui.c.circle(q.x + 10.0, q.y + 12.0, 3.0, hex(0x2f382c));
-            ui.c.circle(q.right() - 10.0, q.y + 12.0, 3.0, hex(0x2f382c));
+            ui.c.circle(q.x + 10.0, q.y + 12.0, 3.0, hex(0x2f2a44));
+            ui.c.circle(q.right() - 10.0, q.y + 12.0, 3.0, hex(0x2f2a44));
             let (ix, iw) = (x + 14.0, w - 28.0);
             ui.c.para(ix, y + 20.0, iw, 22.1, &sp, true);
             ui.c.text(ix, y + 23.0 + nh, 17.4, "Pilote lu dans Windows", F::s(12.0, 400), pal::TEXT3);

@@ -36,27 +36,29 @@ impl Col {
 /// Palette de l'interface (variables CSS de l'ancienne page).
 pub mod pal {
     use super::{Col, hex};
-    pub const GROUND: Col = hex(0x0a0d0a);
-    pub const BODY: Col = hex(0x141913);
-    pub const PANEL: Col = hex(0x192018);
-    pub const WELL: Col = hex(0x0d110c);
-    pub const RAISE: Col = hex(0x222a20);
-    pub const RAISE_H: Col = hex(0x2a3327);
-    pub const LINE: Col = hex(0x2b3429);
-    pub const LINE2: Col = hex(0x3c4739);
+    pub const GROUND: Col = hex(0x0e0c15);
+    pub const BODY: Col = hex(0x13111c);
+    pub const PANEL: Col = hex(0x1c1a28);
+    pub const WELL: Col = hex(0x0f0d17);
+    pub const RAISE: Col = hex(0x252236);
+    pub const RAISE_H: Col = hex(0x2d2a42);
+    pub const LINE: Col = hex(0x302c45);
+    pub const LINE2: Col = hex(0x403a5c);
     // Texte éclairci (lisibilité) : sur BODY, TEXT ≈ 16:1, TEXT2 ≈ 12:1, TEXT3 ≈ 8,4:1, OFF ≈ 5,7:1 (WCAG AA
     // demande 4,5:1). Avant : TEXT2 9:1 et TEXT3 5,9:1, les textes d'aide paraissaient éteints.
-    pub const TEXT: Col = hex(0xf3f5ee);
-    pub const TEXT2: Col = hex(0xcfd6c6);
-    pub const TEXT3: Col = hex(0xabb5a2);
-    pub const OFF: Col = hex(0x8a957f);
-    pub const SIGNAL: Col = hex(0xff7d2e);
-    pub const SIGNAL_INK: Col = hex(0x1d0e03);
-    pub const SIGNAL_SOFT: Col = Col(255, 125, 46, 41);
+    pub const TEXT: Col = hex(0xf1edfa);
+    pub const TEXT2: Col = hex(0xd4cee8);
+    pub const TEXT3: Col = hex(0xb3acce);
+    pub const OFF: Col = hex(0x928bb0);
+    pub const SIGNAL: Col = hex(0x9b87ff);
+    pub const SIGNAL_INK: Col = hex(0x140d33);
+    pub const SIGNAL_SOFT: Col = Col(155, 135, 255, 41);
+    /// Texte et icônes posés sur un fond teinté d'accent (boutons principaux), plus clair que SIGNAL.
+    pub const SIGNAL_TEXT: Col = hex(0xddd5ff);
     pub const REC: Col = hex(0xff4a3d);
-    pub const OK: Col = hex(0x9ed672);
-    pub const WARN: Col = hex(0xebc85e);
-    pub const BTN_LINE_H: Col = hex(0x4a5646);
+    pub const OK: Col = hex(0x5bd69a);
+    pub const WARN: Col = hex(0xffc94d);
+    pub const BTN_LINE_H: Col = hex(0x554e78);
     pub const WHITE: Col = hex(0xffffff);
     pub const BLACK: Col = hex(0x000000);
 }
@@ -1115,7 +1117,7 @@ pub fn logo(c: &mut Canvas, x: f32, y: f32, size: f32, alpha: f32, extra: Transf
     let Some(p) = svg_path("M10 8V15A2 2 0 0 0 14 15V6A4 4 0 0 0 6 6V16A6 6 0 0 0 18 16V7") else { return };
     let k = size / 24.0;
     let tf = extra.pre_concat(Transform::from_row(k, 0.0, 0.0, k, x, y));
-    c.stroke_grad(&p, 2.1, (6.0, 2.0), (18.0, 22.0), &[(0.0, hex(0xffb46a).a(alpha)), (0.55, hex(0xff7d2e).a(alpha)), (1.0, hex(0xc44a06).a(alpha))], tf);
+    c.stroke_grad(&p, 2.1, (6.0, 2.0), (18.0, 22.0), &[(0.0, hex(0xd2c8ff).a(alpha)), (0.55, hex(0x9b87ff).a(alpha)), (1.0, hex(0x5b3fe0).a(alpha))], tf);
 }
 
 /// Petit cœur (page de mise à jour) : même trait en dégradé orange que le trombone du logo, fond à peine teinté.
@@ -1123,8 +1125,8 @@ pub fn heart(c: &mut Canvas, x: f32, y: f32, size: f32, alpha: f32) {
     let Some(p) = svg_path("M12 20C12 20 3.5 14.8 3.5 9.3C3.5 6.6 5.6 4.5 8.1 4.5C9.8 4.5 11.2 5.4 12 6.8C12.8 5.4 14.2 4.5 15.9 4.5C18.4 4.5 20.5 6.6 20.5 9.3C20.5 14.8 12 20 12 20Z") else { return };
     let k = size / 24.0;
     let tf = Transform::from_row(k, 0.0, 0.0, k, x, y);
-    c.fill(&p, hex(0xff7d2e).a(0.16 * alpha), tf);
-    c.stroke_grad(&p, 2.1, (6.0, 2.0), (18.0, 22.0), &[(0.0, hex(0xffb46a).a(alpha)), (0.55, hex(0xff7d2e).a(alpha)), (1.0, hex(0xc44a06).a(alpha))], tf);
+    c.fill(&p, hex(0x9b87ff).a(0.16 * alpha), tf);
+    c.stroke_grad(&p, 2.1, (6.0, 2.0), (18.0, 22.0), &[(0.0, hex(0xd2c8ff).a(alpha)), (0.55, hex(0x9b87ff).a(alpha)), (1.0, hex(0x5b3fe0).a(alpha))], tf);
 }
 
 /// Paysage de l'aperçu (ciel, soleil, quatre lignes de crêtes), repère 1600x1000 recadré dans `dst`.

@@ -235,7 +235,7 @@ impl BarUi {
             // Bouton Clip : fond discret et fin contour orange (le bloc tout orange était trop voyant).
             Some(b) => {
                 ui.c.rrect(q, 7.0, if hot { b.a(0.16) } else { b.a(0.08) });
-                ui.c.border(q, 7.0, 1.0, if hot { hex(0xff9148) } else { b.a(0.7) });
+                ui.c.border(q, 7.0, 1.0, if hot { hex(0xb8a9ff) } else { b.a(0.7) });
             }
             None if hot => ui.c.rrect(q, 7.0, if ui.held(wid) { pal::LINE2 } else { pal::RAISE_H }),
             None => {}
@@ -430,7 +430,7 @@ impl BarUi {
                 }
                 let d = dur(secs);
                 let dw = text_w(&d, F::m(10.5, 500)) + 10.0;
-                ui.c.rrect(r(th.right() - 4.0 - dw, th.bottom() - 4.0 - 15.0, dw, 15.0), 4.0, hex(0x080b08).a(0.82));
+                ui.c.rrect(r(th.right() - 4.0 - dw, th.bottom() - 4.0 - 15.0, dw, 15.0), 4.0, hex(0x0a0912).a(0.82));
                 ui.c.text(th.right() + 1.0 - dw, th.bottom() - 19.0, 15.0, &d, F::m(10.5, 500), pal::TEXT);
                 let short = name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a);
                 ui.c.text_cut(cell.x + 4.0, th.bottom() + 5.0, 17.0, 150.0, short, F::s(11.5, 500), if sel { pal::TEXT } else { pal::TEXT2 });
