@@ -482,9 +482,11 @@ impl Front {
 }
 
 impl Front {
-    /// Réglages > Expérimental : fonctions à l'essai, désactivées par défaut, clairement signalées.
+    /// Expérimental : fonctions à l'essai, désactivées par défaut, clairement signalées. À gauche les options,
+    /// à droite un aperçu du dernier clip avec ses moments forts et les exports « kills ».
     pub fn tab_experimental(&mut self, ui: &mut Ui, body: R) {
-        let (x, w) = (body.x + 20.0, (body.w - 40.0).min(760.0));
+        let x = body.x + 20.0;
+        let lw = ((body.w - 64.0) * 0.5).floor();
         let mut y = body.y + 20.0;
         let tag = "EXPÉRIMENTAL";
         let f = F::s(11.0, 700);
@@ -492,55 +494,138 @@ impl Front {
         ui.c.rrect(tq, 11.0, pal::WARN.a(0.14));
         ui.c.border(tq, 11.0, 1.0, pal::WARN.a(0.5));
         ui.c.text_in(tq, 0, tag, f, pal::WARN);
-        y += 34.0;
-        ui.c.text(x, y, 28.0, "Fonctions à l'essai", F::s(18.0, 700).ls(-0.01), pal::TEXT);
         y += 32.0;
-        y += ui.hint(x, y, w, "Elles peuvent se tromper, changer ou disparaître. Désactivées par défaut : rien ne change tant que vous ne les activez pas.");
-        y += 18.0;
-        let on = self.cfg.experimental_kills;
-        let hint = "Après chaque clip, Clipper cherche ses moments forts, toujours sur la vidéo enregistrée : jamais dans le jeu, aucun risque avec les anti-triches. **Valorant** : le bandeau de kill sur l'image (précis). **Tous les autres jeux** (CS2, Fortnite, Rocket League, Apex, LoL…) : les pics du son du jeu et de ta voix, tirs, explosions, buts, cris (approximatif). Le lecteur montre un trait rouge à chaque moment, et trois boutons apparaissent dans Mes vidéos : « Moments forts », « Discord kills » (sous 10 Mo, prêts à coller) et « Vertical kills » (1080x1920). « Pour Discord » et « Vertical » restent inchangés : tout le clip.";
-        let (hit, hh) = self.sw_row(ui, id("experimental_kills"), x, y, w, "Repérer les moments forts", hint, on, false);
-        if hit {
-            self.set("experimental_kills", serde_json::json!(!on));
-            self.marks = None; // traits rouges affichés ou retirés tout de suite
+        ui.c.text(x, y, 28.0, "Fonctions à l'essai", F::s(18.0, 700).ls(-0.01), pal::TEXT);
+        y += 30.0;
+        y += ui.hint(x, y, lw, "Elles peuvent se tromper ou changer. Toujours sur la vidéo enregistrée, jamais dans le jeu : aucun risque avec les anti-triches.");
+        y += 8.0;
+        let rows = [
+            ("experimental_kills", "Repérer les moments forts", "Valorant : le bandeau de kill sur l'image (précis). Autres jeux : les pics du son, tirs, buts, cris (approximatif). Un trait rouge par moment dans le lecteur.", self.cfg.experimental_kills),
+            ("exp_discord_kills", "Pour Discord : seulement les kills", "Le bouton « Pour Discord » ne garde que les kills, 4 s avant et 2 s après chacun, avec coupures, sous 10 Mo.", self.cfg.exp_discord_kills),
+            ("exp_vertical_kills", "Vertical : seulement les kills", "Le bouton « Vertical » fait de même en 1080x1920 pour TikTok et Shorts.", self.cfg.exp_vertical_kills),
+            ("share_detection", "Aider à améliorer la détection", "Garde seulement un petit carré gris de 80×80 pixels autour du bandeau de kill, avec son score : jamais la vidéo, jamais le son, jamais ton pseudo.", self.cfg.share_detection == Some(true)),
+        ];
+        for (i, (key, title, hint, v)) in rows.into_iter().enumerate() {
+            if i > 0 {
+                y = self.sw_sep(ui.c, x, y, lw);
+            }
+            let (hit, h) = self.sw_row(ui, id(key), x, y, lw, title, hint, v, false);
+            if hit {
+                self.set(key, serde_json::json!(!v));
+                self.marks = None; // traits rouges affichés ou retirés tout de suite
+            }
+            y += h;
         }
-        if !on {
-            return;
-        }
-        // Les trois exports expérimentaux, ici aussi, sur le dernier clip de Valorant.
+
+        // ---------- aperçu du dernier clip, à droite ----------
         if self.vids.is_none() && !self.home_asked {
             self.home_asked = true;
             self.send(Cmd::Videos);
         }
-        y += hh + 22.0;
-        let last = self.vids.as_ref().and_then(|l| l.first()).map(|v| (v.path.clone(), v.name.clone()));
-        let Some((path, name)) = last else {
-            ui.hint(x, y, w, "Aucun clip pour l'instant : les exports apparaîtront ici après le premier.");
+        let rx = x + lw + 24.0;
+        let rw = body.right() - 20.0 - rx;
+        let card = r(rx, body.y + 20.0, rw, body.bottom() - 16.0 - body.y - 20.0);
+        ui.c.rrect(card, 16.0, pal::PANEL);
+        ui.c.border(card, 16.0, 1.0, pal::LINE);
+        let (cx, cw) = (card.x + 16.0, card.w - 32.0);
+        let mut cy = card.y + 14.0;
+        ui.c.text(cx, cy, 22.0, "Aperçu sur ton dernier clip", F::s(14.0, 700), pal::TEXT);
+        cy += 30.0;
+        let last = self.vids.as_ref().and_then(|l| l.first()).map(|v| (v.path.clone(), v.stem.clone(), v.name.clone(), v.secs));
+        let Some((path, stem, name, secs)) = last else {
+            ui.hint(cx, cy, cw, "Aucun clip pour l'instant : l'aperçu apparaîtra ici après le premier.");
             return;
         };
-        ui.c.text(x, y, 22.0, "Sur ton dernier clip", F::s(14.0, 700), pal::TEXT);
-        ui.c.text_cut(x, y + 22.0, 18.0, w, &name, F::s(12.5, 400), pal::TEXT3);
-        y += 50.0;
-        let cards: [(&str, &str, &'static str, VideoAct); 3] = [
-            ("Moments forts", "Version courte : seulement les kills, 4 s avant et 2 s après chacun, à côté du clip.", "b-clip", VideoAct::Highlights),
-            ("Discord kills", "Seulement les kills, sous 10 Mo, copiés : Ctrl+V dans Discord.", "dl", VideoAct::DiscordKills),
-            ("Vertical kills", "Seulement les kills, en 1080x1920 pour TikTok et Shorts, à côté du clip.", "screen", VideoAct::VerticalKills),
-        ];
-        let gap = 12.0;
-        let cw = ((w - 2.0 * gap) / 3.0).floor();
-        for (i, (title, text, icon, act)) in cards.into_iter().enumerate() {
-            let q = r(x + i as f32 * (cw + gap), y, cw, 150.0);
-            ui.c.rrect(q, 14.0, pal::PANEL);
-            ui.c.border(q, 14.0, 1.0, pal::LINE);
-            ui.c.icon(icon, q.x + 16.0, q.y + 16.0, 18.0, pal::SIGNAL);
-            ui.c.text(q.x + 42.0, q.y + 12.0, 26.0, title, F::s(14.0, 700), pal::TEXT);
-            let sp = md(text, F::s(12.0, 400), pal::TEXT3, 600, pal::TEXT);
-            ui.c.para(q.x + 16.0, q.y + 44.0, q.w - 32.0, 17.0, &sp, true);
-            let label = format!("{title} (exp.)");
-            let bw = Ui::btn_w(&label, false, Btn::N).min(q.w - 32.0);
-            if ui.btn(idn("exp-act", i), r(q.x + 16.0, q.bottom() - 16.0 - 32.0, bw, 32.0), &label, None, Btn::N) {
+        let th = (cw * 9.0 / 16.0).min(card.bottom() - cy - 150.0).max(60.0);
+        let tq = r(cx, cy, cw, th);
+        self.tile(ui, tq, &stem, 10.0, pal::PANEL);
+        ui.c.border(tq, 10.0, 1.0, pal::LINE);
+        cy += th + 10.0;
+        ui.c.text_cut(cx, cy, 18.0, cw, name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a), F::s(12.5, 600), pal::TEXT);
+        cy += 24.0;
+        // Barre du clip avec ses moments forts (cherchés une fois en fond s'ils ne le sont pas encore).
+        if self.exp_kills.as_ref().is_none_or(|(p, _)| *p != path) {
+            self.exp_kills = Some((path.clone(), crate::library::read_times(&path, crate::library::KILLS)));
+        }
+        let kills = self.exp_kills.as_ref().and_then(|(_, k)| k.clone());
+        if kills.is_none() && self.kills_asked.insert(path.clone()) {
+            self.send(Cmd::Video(VideoAct::Kills, path.clone()));
+        }
+        let bar = r(cx, cy, cw, 6.0);
+        ui.c.rrect(bar, 3.0, pal::RAISE);
+        let n = kills.as_ref().map_or(0, Vec::len);
+        for k in kills.iter().flatten() {
+            let mx = bar.x + bar.w * (k / secs.max(1.0)).clamp(0.0, 1.0) as f32;
+            ui.c.rrect(r(mx - 1.5, bar.y - 4.0, 3.0, 14.0), 1.5, pal::REC);
+        }
+        cy += 16.0;
+        let info = match kills {
+            None => "Recherche des moments forts…".to_string(),
+            Some(_) if n == 0 => "Aucun moment fort repéré dans ce clip.".to_string(),
+            Some(_) => format!("{n} moment{} fort{} repéré{}", if n > 1 { "s" } else { "" }, if n > 1 { "s" } else { "" }, if n > 1 { "s" } else { "" }),
+        };
+        ui.c.text(cx, cy, 18.0, &info, F::s(12.0, 400), pal::TEXT3);
+        cy += 28.0;
+        let acts: [(&str, &'static str, VideoAct); 3] =
+            [("Discord kills (exp.)", "dl", VideoAct::DiscordKills), ("Vertical kills (exp.)", "screen", VideoAct::VerticalKills), ("Moments forts (exp.)", "b-clip", VideoAct::Highlights)];
+        let mut bx = cx;
+        for (i, (label, icon, act)) in acts.into_iter().enumerate() {
+            let bw = Ui::btn_w(label, true, Btn::N);
+            if bx + bw > cx + cw {
+                (bx, cy) = (cx, cy + 40.0);
+            }
+            if ui.btn(idn("exp-act", i), r(bx, cy, bw, 32.0), label, Some(icon), if i == 0 { Btn::P } else { Btn::N }) {
                 self.send(Cmd::Video(act, path.clone()));
             }
+            bx += bw + 8.0;
+        }
+    }
+}
+
+impl Front {
+    /// Page plein écran, une seule fois (comme la page de mise à jour) : partager ou non les extraits de
+    /// détection. Rien n'est gardé ni envoyé avant la réponse ; modifiable ensuite dans Expérimental.
+    pub fn share_page(&mut self, ui: &mut Ui, w: f32, h: f32) {
+        ui.c.rect(r(0.0, 0.0, w, h), pal::GROUND);
+        ui.c.glow(w / 2.0, h / 2.0, 380.0, pal::SIGNAL.a(0.08));
+        ui.c.border(r(0.0, 0.0, w, h), 0.0, 1.0, hex(0x35304c));
+        crate::gfx::logo(ui.c, 22.0, 17.0, 22.0, 1.0, tiny_skia::Transform::identity());
+        ui.c.text(52.0, 13.0, 30.0, "Clipper", F::s(15.0, 700).ls(-0.01), pal::TEXT);
+        let q = r(((w - 560.0) / 2.0).round(), ((h - 430.0) / 2.0).round(), 560.0, 430.0);
+        ui.c.shadow(q, 16.0, 18.0, 30.0, pal::BLACK.a(0.5));
+        ui.c.rrect(q, 16.0, pal::PANEL);
+        ui.c.border(q, 16.0, 1.0, pal::LINE2);
+        let (x, cw) = (q.x + 36.0, q.w - 72.0);
+        ui.c.icon("flask", q.x + (q.w - 34.0) / 2.0, q.y + 28.0, 34.0, pal::SIGNAL);
+        let centered = |ui: &mut Ui, y: f32, lh: f32, t: &str, f: F, col: Col| {
+            ui.c.text(q.x + ((q.w - text_w(t, f)) / 2.0).round(), y, lh, t, f, col);
+        };
+        centered(ui, q.y + 76.0, 30.0, "Aide Clipper à mieux repérer tes kills", F::s(21.0, 700).ls(-0.01), pal::TEXT);
+        centered(ui, q.y + 108.0, 20.0, "Une seule question, ta réponse se change à tout moment.", F::s(13.0, 400), pal::TEXT3);
+        let rows: [(&'static str, Col, &str); 3] = [
+            ("check", pal::OK, "**Ce qui est gardé :** un petit carré gris de 80×80 pixels autour du bandeau de kill, avec son score. Rien d'autre."),
+            ("x", pal::REC, "**Jamais :** la vidéo, le son, ton micro, ton pseudo, le nom de tes clips."),
+            ("flask", pal::SIGNAL, "**Pourquoi :** plus il y a d'exemples, plus la détection des kills est juste, pour tout le monde. Modifiable dans **Expérimental**."),
+        ];
+        let mut y = q.y + 146.0;
+        for (icon, col, text) in rows {
+            ui.c.rrect(r(x, y, 26.0, 26.0), 8.0, col.a(0.14));
+            ui.c.icon(icon, x + 5.0, y + 5.0, 16.0, col);
+            let sp = md(text, F::s(13.0, 400), pal::TEXT2, 650, pal::TEXT);
+            let th = ui.c.para(x + 40.0, y + 3.0, cw - 40.0, 19.0, &sp, true);
+            y += th.max(26.0) + 14.0;
+        }
+        let bw = ((cw - 12.0) / 2.0).floor();
+        let by = q.bottom() - 36.0 - 46.0;
+        if ui.btn(id("share-yes"), r(x, by, bw, 46.0), "Oui, j'aide", Some("check"), Btn::P) {
+            self.set("share_detection", serde_json::json!(true));
+        }
+        if ui.btn(id("share-no"), r(x + bw + 12.0, by, bw, 46.0), "Non merci", None, Btn::N) {
+            self.set("share_detection", serde_json::json!(false));
+        }
+        // Glisser la fenêtre : appui hors de l'encadré.
+        if ui.i.pressed && ui.s.active == 0 && !q.has(ui.i.mouse) && self.intro.is_none() {
+            self.send(Cmd::Drag);
         }
     }
 }

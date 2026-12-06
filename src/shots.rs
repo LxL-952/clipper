@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 fn demo() -> Value {
     json!({"page": "index", "tab": null,
-        "config": {"buffer_secs": 180, "clip": {"height": 1080, "fps": 60}, "encoder": "h264_nvenc", "quality": 1.0,
+        "config": {"share_detection": false, "buffer_secs": 180, "clip": {"height": 1080, "fps": 60}, "encoder": "h264_nvenc", "quality": 1.0,
             "container": "mp4", "audio_tracks": ["game", "mic"], "out_device": null, "mic_device": "{0.0.1.00000000}.{b2c1}", "game_volume": 1.0,
             "mic_volume": 0.8, "mic_muted": false, "key_clip": "Alt+KeyX", "key_rec": "Alt+KeyR", "key_bar": "Alt+KeyZ",
             "out_dir": "C:\\Users\\Joueur\\Videos\\Clipper", "ffmpeg": "ffmpeg", "driver_branch": "game_ready", "encode_chip": "auto", "monitor": 0,
@@ -109,7 +109,12 @@ fn every_tab() {
     // Taille minimale de la fenêtre, 125 % : barre latérale et onglet, rien ne se chevauche.
     shot(&mut f, "advanced-min", 1313, 750, 1.25, &none);
     f.tab = Tab::Experimental;
+    f.cfg.experimental_kills = true;
     shot(&mut f, "experimental", 1110, 690, 1.0, &none);
+    f.cfg.share_detection = None;
+    shot(&mut f, "share", 1110, 690, 1.0, &none);
+    shot(&mut f, "share-min", 1313, 750, 1.25, &none);
+    f.cfg.share_detection = Some(false);
     // Nouvelle version : page imposée, à la taille minimale et en grand, puis avec un échec réseau.
     f.update = Some("1.3.0".into());
     shot(&mut f, "update-min", 1313, 700, 1.25, &none);

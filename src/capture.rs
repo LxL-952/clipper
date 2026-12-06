@@ -1289,16 +1289,17 @@ fn save(cfg: &Config, snap: &Snapshot, kind: &str, target: f64) -> Result<(PathB
             crate::library::thumbs_ready();
         }
         verify(&cfg, &file, want);
-        // Kills du clip (Valorant) : ~30 images clés réduites, priorité « inactive », traits rouges du lecteur.
-        if cfg.experimental_kills {
-            crate::highlights::kills_of(&cfg, &file);
-            crate::library::thumbs_ready();
-        }
+        // Le reste attend le retour au bureau : zéro calcul pendant la partie.
         while crate::foreground::fullscreen_foreground() {
             std::thread::sleep(Duration::from_secs(5));
         }
         // Planche d'aperçus de la barre de temps.
         crate::library::make_strip(&cfg, &file);
+        // Moments forts du clip (expérimental), priorité « inactive » : traits rouges du lecteur.
+        if cfg.experimental_kills {
+            crate::highlights::kills_of(&cfg, &file);
+            crate::library::thumbs_ready();
+        }
     });
     Ok((out, want))
 }

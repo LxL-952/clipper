@@ -169,6 +169,8 @@ pub struct Front {
     pub kills_asked: std::collections::HashSet<PathBuf>,
     /// Un clip se lit dans le grand cadre de l'accueil (front_home.rs).
     pub home_play: bool,
+    /// Moments forts du clip de l'aperçu Expérimental, lus une fois (pas à chaque image) ; vidé quand ils changent.
+    pub exp_kills: Option<(PathBuf, Option<Vec<f64>>)>,
     /// Icônes des jeux par (dossier, taille en pixels), pour les miniatures (gameicon.rs).
     pub game_icons: HashMap<(String, u32), Option<tiny_skia::Pixmap>>,
     pub v_sel: Option<PathBuf>,
@@ -370,6 +372,7 @@ impl Front {
             marks: None,
             kills_asked: Default::default(),
             home_play: false,
+            exp_kills: None,
             game_icons: Default::default(),
             v_sel: None,
             v_multi: Default::default(),
@@ -580,7 +583,7 @@ impl Front {
                 // Miniatures manquantes refaites en tâche de fond : relues tout de suite.
                 self.thumbs.retain(|_, t| t.is_some());
                 self.thumb_miss.clear();
-                self.marks = None; // kills trouvés entre-temps : relus
+                (self.marks, self.exp_kills) = (None, None); // kills trouvés entre-temps : relus
             }
             Event::Videos(items) => {
                 let vids: Vec<Vid> = items
@@ -603,7 +606,7 @@ impl Front {
                 // Liste relue (nouveau clip, onglet rouvert) : les miniatures absentes sont réessayées.
                 self.thumbs.retain(|_, t| t.is_some());
                 self.thumb_miss.clear();
-                self.marks = None; // kills trouvés entre-temps : relus
+                (self.marks, self.exp_kills) = (None, None); // kills trouvés entre-temps : relus
                 let had = self.v_sel.clone();
                 // Vidéos cochées disparues (supprimées, renommées) : retirées de la sélection.
                 self.v_multi.retain(|p| vids.iter().any(|v| &v.path == p));
@@ -708,6 +711,9 @@ impl Front {
         if let Some(v) = self.update.clone() {
             // Nouvelle version publiée : page imposée, ni onglets ni raccourcis tant qu'elle n'est pas installée.
             self.update_page(ui, w, h, &v);
+        } else if self.cfg.share_detection.is_none() {
+            // Première ouverture : la question du partage, en plein écran (comme la page de mise à jour).
+            self.share_page(ui, w, h);
         } else if self.fullscreen && (self.tab == Tab::Videos || (self.tab == Tab::Home && self.home_play)) {
             // Vidéo en grand écran : le lecteur occupe toute la fenêtre.
             self.player_view(ui, r(0.0, 0.0, w, h), 0.0);

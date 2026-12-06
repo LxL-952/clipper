@@ -92,7 +92,18 @@ pub fn kills(cfg: &Config, clip: &Path) -> Vec<f64> {
         .stdout(std::process::Stdio::piped())
         .output();
     let Ok(out) = out else { return vec![] };
-    let hits: Vec<f64> = out.stdout.chunks_exact(N * N).zip(&keys).filter(|(px, _)| ring_score(px) > SEUIL).map(|(_, t)| t - start).collect();
+    let share = cfg.share_detection == Some(true);
+    let mut hits: Vec<f64> = vec![];
+    for (i, (px, t)) in out.stdout.chunks_exact(N * N).zip(&keys).enumerate() {
+        let score = ring_score(px);
+        if score > SEUIL {
+            hits.push(t - start);
+        }
+        // Partage accepté : les cas utiles pour régler le seuil (bandeaux et presque-bandeaux).
+        if share && score > SEUIL / 2.0 {
+            keep_sample(px, score, i);
+        }
+    }
     let mut found: Vec<f64> = vec![];
     let mut last = f64::MIN;
     for t in hits {
@@ -166,6 +177,23 @@ fn peaks(db: &[f32], step: f64) -> Vec<f64> {
     kept
 }
 
+/// Extrait partagé (option « Aider à améliorer la détection ») : le carré 80x80 en gris, en PGM, nommé par son
+/// score (« 042-…pgm »), dans « partage » à côté de la configuration. Rien d'autre : ni image entière, ni son,
+/// ni nom de clip. 500 au plus, les plus anciens partent.
+fn keep_sample(px: &[u8], score: f32, i: usize) {
+    let dir = crate::config::dir().join("partage");
+    let _ = std::fs::create_dir_all(&dir);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let mut data = format!("P5 {N} {N} 255\n").into_bytes();
+    data.extend_from_slice(px);
+    let _ = std::fs::write(dir.join(format!("{:03}-{stamp}-{i}.pgm", score.clamp(0.0, 999.0) as u32)), data);
+    let mut files: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    if files.len() > 500 {
+        files.sort_by_key(|p| p.file_name().and_then(|n| n.to_str()).and_then(|n| n.split('-').nth(1)).and_then(|s| s.parse::<u128>().ok()).unwrap_or(0));
+        files.iter().take(files.len() - 500).for_each(|p| drop(std::fs::remove_file(p)));
+    }
+}
+
 /// Kills du clip : relus s'ils ont déjà été cherchés, sinon cherchés et gardés.
 pub fn kills_of(cfg: &Config, clip: &Path) -> Vec<f64> {
     match crate::library::read_times(clip, crate::library::KILLS) {
@@ -189,6 +217,11 @@ fn spans(kills: &[f64], secs: f64) -> Vec<(f64, f64)> {
         }
     }
     v
+}
+
+/// Vidéo de départ d'un export (Discord, vertical) : le clip entier, ou seulement ses moments forts.
+pub fn source(cfg: &Config, clip: &Path, kills: bool) -> Result<PathBuf, String> {
+    if kills { export(cfg, clip) } else { Ok(clip.to_path_buf()) }
 }
 
 /// Version courte du clip, à côté de lui (« … (moments forts).mp4 ») : seulement les kills.

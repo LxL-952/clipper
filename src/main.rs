@@ -1178,12 +1178,15 @@ impl App {
                     library::forget(&images);
                 }
             }
-            VideoAct::Discord(max) => {
-                let mb = max / 1_000_000;
-                self.push(&ev::Event::Toast { kind: Toast::Ok, text: format!("Préparation pour Discord (moins de {mb} Mo)…"), path: None });
+            VideoAct::Discord(_) | VideoAct::DiscordKills => {
+                let max = if let VideoAct::Discord(m) = action { m } else { 10_000_000 };
+                // Expérimental (option, ou bouton « Discord kills ») : seulement les moments forts, avec coupures.
+                let kills = matches!(action, VideoAct::DiscordKills) || self.cfg.exp_discord_kills;
+                let what = if kills { "les kills" } else { "le clip" };
+                self.push(&ev::Event::Toast { kind: Toast::Ok, text: format!("Préparation pour Discord ({what}, moins de {} Mo)…", max / 1_000_000), path: None });
                 let (c, p) = (self.cfg.clone(), path.to_path_buf());
-                return self.bg(move |_| match discord::export(&c, &p, max) {
-                    Ok((_, size)) => ev::Event::Toast { kind: Toast::Ok, text: format!("Prêt pour Discord ({}), copié. Colle-le dans Discord avec **Ctrl+V**.", front::bytes(size)), path: None },
+                return self.bg(move |_| match highlights::source(&c, &p, kills).and_then(|s| discord::export(&c, &s, max)) {
+                    Ok((_, size)) => ev::Event::Toast { kind: Toast::Ok, text: format!("Prêt pour Discord ({what}, {}), copié. Colle-le dans Discord avec **Ctrl+V**.", front::bytes(size)), path: None },
                     Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
                 });
             }
@@ -1195,23 +1198,6 @@ impl App {
                     Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
                 });
             }
-            VideoAct::DiscordKills => {
-                self.push(&ev::Event::Toast { kind: Toast::Ok, text: "Expérimental : montage des kills pour Discord…".into(), path: None });
-                let (c, p) = (self.cfg.clone(), path.to_path_buf());
-                // Moments forts d'abord, puis la même copie légère que « Pour Discord », dans le presse-papier.
-                return self.bg(move |_| match highlights::export(&c, &p).and_then(|hl| discord::export(&c, &hl, 10_000_000)) {
-                    Ok((_, size)) => ev::Event::Toast { kind: Toast::Ok, text: format!("Kills prêts pour Discord ({}), copiés. Colle-les dans Discord avec **Ctrl+V**.", front::bytes(size)), path: None },
-                    Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
-                });
-            }
-            VideoAct::VerticalKills => {
-                self.push(&ev::Event::Toast { kind: Toast::Ok, text: "Expérimental : montage des kills en vertical…".into(), path: None });
-                let (c, p) = (self.cfg.clone(), path.to_path_buf());
-                return self.bg(move |_| match highlights::export(&c, &p).and_then(|hl| discord::vertical(&c, &hl, true)) {
-                    Ok(out) => ev::Event::Toast { kind: Toast::Clip, text: "Kills en vertical prêts (TikTok, Shorts), à côté du clip.".into(), path: Some(out) },
-                    Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
-                });
-            }
             VideoAct::Kills => {
                 // Clip ouvert dans le lecteur, kills jamais cherchés : en fond, puis la fenêtre relit ses traits.
                 let (c, p) = (self.cfg.clone(), path.to_path_buf());
@@ -1220,11 +1206,15 @@ impl App {
                     ev::Event::ThumbsReady
                 });
             }
-            VideoAct::Vertical(fill) => {
-                self.push(&ev::Event::Toast { kind: Toast::Ok, text: "Préparation de la version verticale…".into(), path: None });
+            VideoAct::Vertical(_) | VideoAct::VerticalKills => {
+                let fill = !matches!(action, VideoAct::Vertical(false));
+                // Expérimental (option, ou bouton « Vertical kills ») : seulement les moments forts, avec coupures.
+                let kills = matches!(action, VideoAct::VerticalKills) || self.cfg.exp_vertical_kills;
+                let what = if kills { "les kills" } else { "le clip" };
+                self.push(&ev::Event::Toast { kind: Toast::Ok, text: format!("Préparation de la version verticale ({what})…"), path: None });
                 let (c, p) = (self.cfg.clone(), path.to_path_buf());
-                return self.bg(move |_| match discord::vertical(&c, &p, fill) {
-                    Ok(out) => ev::Event::Toast { kind: Toast::Clip, text: "Version verticale prête (TikTok, Shorts), à côté du clip.".into(), path: Some(out) },
+                return self.bg(move |_| match highlights::source(&c, &p, kills).and_then(|s| discord::vertical(&c, &s, fill)) {
+                    Ok(out) => ev::Event::Toast { kind: Toast::Clip, text: format!("Version verticale prête ({what}, TikTok, Shorts), à côté du clip."), path: Some(out) },
                     Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
                 });
             }
