@@ -167,6 +167,8 @@ pub struct Front {
     pub marks: Option<(PathBuf, Vec<f64>, Vec<f64>)>,
     /// Clips dont les kills ont déjà été demandés (une seule recherche par clip et par lancement).
     pub kills_asked: std::collections::HashSet<PathBuf>,
+    /// Un clip se lit dans le grand cadre de l'accueil (front_home.rs).
+    pub home_play: bool,
     /// Icônes des jeux par (dossier, taille en pixels), pour les miniatures (gameicon.rs).
     pub game_icons: HashMap<(String, u32), Option<tiny_skia::Pixmap>>,
     pub v_sel: Option<PathBuf>,
@@ -367,6 +369,7 @@ impl Front {
             game: None,
             marks: None,
             kills_asked: Default::default(),
+            home_play: false,
             game_icons: Default::default(),
             v_sel: None,
             v_multi: Default::default(),
@@ -445,7 +448,9 @@ impl Front {
     }
 
     pub fn select_tab(&mut self, t: Tab) {
-        if self.tab == Tab::Videos && t != Tab::Videos {
+        // On quitte le lecteur (Mes vidéos, ou le grand cadre de l'accueil) : pause.
+        if matches!(self.tab, Tab::Videos | Tab::Home) && t != self.tab {
+            self.home_play = false;
             self.player.pause();
         }
         self.tab = t;
@@ -703,7 +708,7 @@ impl Front {
         if let Some(v) = self.update.clone() {
             // Nouvelle version publiée : page imposée, ni onglets ni raccourcis tant qu'elle n'est pas installée.
             self.update_page(ui, w, h, &v);
-        } else if self.fullscreen && self.tab == Tab::Videos {
+        } else if self.fullscreen && (self.tab == Tab::Videos || (self.tab == Tab::Home && self.home_play)) {
             // Vidéo en grand écran : le lecteur occupe toute la fenêtre.
             self.player_view(ui, r(0.0, 0.0, w, h), 0.0);
         } else {

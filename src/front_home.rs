@@ -294,7 +294,19 @@ impl Front {
         let side_w = 340.0;
         let hero = r(x, y, w - side_w - gap, top_h);
         let mut pick = None;
+        // Un clip choisi ici se lit à la place du grand aperçu, sans quitter l'accueil.
+        let playing = if self.home_play { self.v_sel.clone().filter(|p| list.iter().any(|v| &v.0 == p)) } else { None };
         match list.first() {
+            _ if playing.is_some() => {
+                self.player_view(ui, hero, 16.0);
+                let xq = r(hero.right() - 12.0 - 32.0, hero.y + 12.0, 32.0, 32.0);
+                ui.c.rrect(xq, 16.0, Col(10, 9, 18, 200));
+                if ui.wbtn(id("home-stop"), xq, "x", false) {
+                    self.player.pause();
+                    self.home_play = false;
+                }
+                self.tooltip(ui, id("home-stop"), xq, "Revenir à l'aperçu");
+            }
             Some((path, stem, name, rec, secs, date, size)) => {
                 let hot = ui.hot(hero);
                 self.tile(ui, hero, stem, 16.0, pal::BODY);
@@ -438,8 +450,12 @@ impl Front {
             }
         }
         if let Some(p) = pick {
-            self.select_tab(Tab::Videos);
+            // Lu dans le grand cadre de l'accueil (le même clip reste choisi dans Mes vidéos).
+            self.home_play = true;
             self.pick(Some(p));
+            if let Some((p, secs, audio, true)) = self.cur().map(|v| (v.path.clone(), v.secs, v.audio, v.video)) {
+                self.player.open_playing(&p, secs, audio);
+            }
         }
     }
 }
