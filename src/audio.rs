@@ -74,8 +74,16 @@ fn capture(src: Arc<Source>, dir: Direction, id: Option<String>, stop: Arc<Atomi
             let cap = client.get_audiocaptureclient()?;
             client.start_stream()?;
             let mut bytes = VecDeque::new();
+            let dev_id = dev.get_id()?;
+            let mut ticks = 0u32;
             while !stop.load(Ordering::Relaxed) {
                 std::thread::sleep(TICK);
+                // Toutes les 2 s : la sortie voulue (choisie ou par défaut) a-t-elle changé ? Casque rebranché,
+                // sortie par défaut changée : l'ancien flux ne renvoie pas d'erreur, seulement du silence.
+                ticks += 1;
+                if ticks % 100 == 0 && find(dir, &id).and_then(|d| d.get_id().ok()).is_some_and(|w| w != dev_id) {
+                    return Ok(());
+                }
                 // Tous les paquets arrivés depuis la dernière lecture (aucun si le loopback est silencieux).
                 loop {
                     let before = bytes.len();

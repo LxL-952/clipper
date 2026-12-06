@@ -88,8 +88,7 @@ pub fn export(cfg: &Config, clip: &Path, max_bytes: u64) -> Result<(PathBuf, u64
         c.args(["-map", "0:v:0"]);
         if tracks > 0 {
             // Toutes les pistes de son (jeu, micro) mélangées en une : Discord n'en lit qu'une.
-            let ins: String = (0..tracks).map(|i| format!("[0:a:{i}]")).collect();
-            c.args(["-filter_complex", &format!("{ins}amix=inputs={tracks}:normalize=0[a]"), "-map", "[a]"]);
+            c.args(["-filter_complex", &amix(tracks), "-map", "[a]"]);
             c.args(["-c:a", "aac", "-b:a", &format!("{}k", p.audio_kbps), "-ac", "2"]);
         }
         c.args(["-vf", &format!("scale=-2:{}:flags=lanczos,fps={}", p.height, p.fps)]);
@@ -122,11 +121,13 @@ fn vertical_graph(fill: bool, tracks: usize) -> String {
     } else {
         "[0:v:0]crop=ih*9/16:ih,scale=1080:1920:flags=lanczos,fps=60[v]".to_string()
     };
-    if tracks == 0 {
-        return v;
-    }
+    if tracks == 0 { v } else { format!("{v};{}", amix(tracks)) }
+}
+
+/// Pistes de son du clip mélangées en une seule, `[a]`.
+fn amix(tracks: usize) -> String {
     let ins: String = (0..tracks).map(|i| format!("[0:a:{i}]")).collect();
-    format!("{v};{ins}amix=inputs={tracks}:normalize=0[a]")
+    format!("{ins}amix=inputs={tracks}:normalize=0[a]")
 }
 
 /// Copie verticale d'un clip, à côté de lui (« … (vertical).mp4 »), en bonne qualité (pas de limite de
