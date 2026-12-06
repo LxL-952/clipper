@@ -8,6 +8,8 @@ pub enum Sound {
     RecStop,
     Clip,
     Error,
+    /// Marque-page posé : une note brève et discrète.
+    Mark,
     /// Intro de la fenêtre : claquement du trombone à 1,09 s, deux notes douces à 1,3 s.
     Intro,
 }
@@ -21,6 +23,7 @@ fn notes(s: Sound) -> &'static [(f32, u32)] {
         Sound::RecStop => &[(990.0, 70), (660.0, 110)],
         Sound::Clip => &[(1320.0, 45), (1760.0, 75)],
         Sound::Error => &[(220.0, 170)],
+        Sound::Mark => &[(1175.0, 55)],
         Sound::Intro => &[],
     }
 }

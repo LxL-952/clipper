@@ -60,4 +60,8 @@ pub enum VideoAct {
     OpenFolder,
     Delete,
     Rename(String),
+    /// Copie légère sous cette taille (octets), copiée dans le presse-papier pour Discord (discord.rs).
+    Discord(u64),
+    /// Copie verticale 1080x1920 (TikTok, Shorts) : `true` image entière sur fond flou, `false` recadrage au centre.
+    Vertical(bool),
 }

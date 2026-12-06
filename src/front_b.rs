@@ -7,7 +7,7 @@ use serde_json::json;
 
 const RATES: [f32; 5] = [1.0, 1.5, 2.0, 0.25, 0.5];
 
-fn dur_words(s: u32) -> String {
+pub(crate) fn dur_words(s: u32) -> String {
     if s < 60 {
         format!("{s} secondes")
     } else if s % 60 != 0 {
@@ -25,7 +25,7 @@ impl Front {
     }
 
     /// Étiquette CLIP / REC d'une miniature.
-    fn badge(&self, ui: &mut Ui, x: f32, y: f32, rec: bool) -> f32 {
+    pub(crate) fn badge(&self, ui: &mut Ui, x: f32, y: f32, rec: bool) -> f32 {
         let t = if rec { "REC" } else { "CLIP" };
         let f = F::s(10.0, 600).ls(0.1);
         let w = 6.0 + 5.0 + 5.0 + text_w(t, f) + 5.0;
@@ -111,6 +111,11 @@ impl Front {
             let tr = r(sk.x, sk.cy() - th / 2.0, sk.w, th);
             ui.c.rrect(tr, 2.0, pal::TEXT.a(0.14 * a));
             ui.c.rrect(r(tr.x, tr.y, tr.w * p, th), 2.0, pal::SIGNAL.a(a));
+            // Marque-pages du clip (raccourci « Marquer un moment fort ») : un trait clair par moment.
+            for m in self.marks_of_current() {
+                let mx = tr.x + tr.w * (m / d).clamp(0.0, 1.0) as f32;
+                ui.c.rrect(r(mx - 1.5, sk.cy() - th / 2.0 - 4.0, 3.0, th + 8.0), 1.5, pal::WARN.a(a));
+            }
             if hot {
                 ui.c.circle(tr.x + tr.w * p, sk.cy(), 9.0, pal::SIGNAL.a(0.25 * a));
                 ui.c.circle(tr.x + tr.w * p, sk.cy(), 6.0, pal::SIGNAL.a(a));
@@ -376,6 +381,18 @@ impl Front {
                 if ui.btn(id("vOpen"), q2, "Ouvrir le dossier", Some("folder"), Btn::N) {
                     open_folder(self);
                 }
+                // Copie de moins de 10 Mo (limite de Discord sans Nitro), mise dans le presse-papier.
+                let qd = place(&mut bx, &mut by, Ui::btn_w("Pour Discord", true, Btn::N));
+                if ui.btn(id("vDiscord"), qd, "Pour Discord", Some("dl"), Btn::N) {
+                    self.send(Cmd::Video(VideoAct::Discord(10_000_000), path.clone()));
+                }
+                self.tooltip(ui, id("vDiscord"), qd, "Copie de moins de 10 Mo, prête à coller (Ctrl+V)");
+                // Version 1080x1920 pour TikTok / Shorts : image entière sur fond flou (clic droit : recadrée au centre).
+                let qv = place(&mut bx, &mut by, Ui::btn_w("Vertical", true, Btn::N));
+                if ui.btn(id("vVert"), qv, "Vertical", Some("screen"), Btn::N) {
+                    self.send(Cmd::Video(VideoAct::Vertical(true), path.clone()));
+                }
+                self.tooltip(ui, id("vVert"), qv, "Version TikTok / Shorts (1080x1920), à côté du clip");
                 let q3 = place(&mut bx, &mut by, Ui::btn_w("Supprimer", true, Btn::G));
                 if ui.btn(id("vDel"), q3, "Supprimer", Some("trash"), Btn::G) {
                     self.ask_delete();

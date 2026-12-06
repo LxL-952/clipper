@@ -51,6 +51,37 @@ fn shot(f: &mut Front, name: &str, w: u32, h: u32, scale: f32, input: &Input) {
     assert!(ok, "image {name} non écrite");
 }
 
+/// Fenêtre ouverte, souris immobile, rien en cours : après les animations d'ouverture, aucun onglet ne
+/// demande de redessin (ni animation, ni réveil avant 1 s). Sinon Clipper redessine pour rien et use le
+/// processeur pendant que la fenêtre reste ouverte.
+#[test]
+fn idle_tabs_do_not_redraw() {
+    let mut f = Front::new(&demo(), Arc::new(|| {}));
+    f.admin_note_closed = true;
+    f.on(&Event::Videos(vec![]));
+    let none = Input { mouse: (-1.0, -1.0), ..Default::default() };
+    let mut c = Canvas::new(1110, 660, 1.0);
+    let mut busy = vec![];
+    for tab in [Tab::Home, Tab::Clip, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced] {
+        f.select_tab(tab);
+        let mut st = UiState::default();
+        let t0 = std::time::Instant::now();
+        let mut last = (true, None);
+        // Les animations d'ouverture durent moins d'une seconde.
+        while t0.elapsed() < std::time::Duration::from_millis(1500) {
+            let mut ui = Ui { c: &mut c, i: &none, s: &mut st, now: std::time::Instant::now() };
+            f.frame(&mut ui);
+            f.out.clear();
+            last = (st.animating, f.next);
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        if last.0 || last.1.is_some_and(|d| d < std::time::Duration::from_secs(1)) {
+            busy.push(format!("{tab:?} : animation {} , réveil {:?}", last.0, last.1));
+        }
+    }
+    assert!(busy.is_empty(), "redessins sans raison : {busy:?}");
+}
+
 #[test]
 #[ignore = "écrit des images dans CLIPPER_SHOTS"]
 fn every_tab() {
@@ -66,26 +97,26 @@ fn every_tab() {
     } else {
         f.folds.clear();
     }
-    let tall = if open { 3300 } else { 620 };
+    let tall = if open { 3300 } else { 660 };
     f.tab = Tab::Clip;
-    shot(&mut f, "clip", 900, tall, 1.0, &none);
+    shot(&mut f, "clip", 1110, tall, 1.0, &none);
     f.tab = Tab::Stats;
-    shot(&mut f, "stats", 900, if open { 1500 } else { 1250 }, 1.0, &none);
+    shot(&mut f, "stats", 1110, if open { 1500 } else { 1250 }, 1.0, &none);
     f.cfg.overlay_graphs = vec!["fps".into()];
-    shot(&mut f, "stats-125", 1125, 775, 1.25, &none);
+    shot(&mut f, "stats-125", 1388, 825, 1.25, &none);
     f.tab = Tab::Advanced;
-    shot(&mut f, "advanced", 900, if open { 1500 } else { 900 }, 1.0, &none);
-    // Largeur minimale de la fenêtre, 125 % : sept onglets, rien ne se chevauche.
-    shot(&mut f, "advanced-min", 1050, 650, 1.25, &none);
+    shot(&mut f, "advanced", 1110, if open { 1500 } else { 900 }, 1.0, &none);
+    // Taille minimale de la fenêtre, 125 % : barre latérale et onglet, rien ne se chevauche.
+    shot(&mut f, "advanced-min", 1313, 700, 1.25, &none);
     // Nouvelle version : page imposée, à la taille minimale et en grand, puis avec un échec réseau.
     f.update = Some("1.3.0".into());
-    shot(&mut f, "update-min", 1050, 650, 1.25, &none);
+    shot(&mut f, "update-min", 1313, 700, 1.25, &none);
     f.upd_err = Some("Download failed. Check your connection and try again.".into());
     shot(&mut f, "update-err", 1280, 800, 1.0, &none);
     (f.update, f.upd_err) = (None, None);
     f.tab = Tab::Audio;
     f.levels = (0.55, 0.3);
-    shot(&mut f, "audio", 900, if open { 1100 } else { 620 }, 1.0, &none);
+    shot(&mut f, "audio", 1110, if open { 1100 } else { 660 }, 1.0, &none);
     f.tab = Tab::Videos;
     let items: Vec<Video> = (0..7u64)
         .map(|i| Video {
@@ -101,10 +132,18 @@ fn every_tab() {
         })
         .collect();
     f.on(&Event::Videos(items));
-    shot(&mut f, "videos", 900, 620, 1.0, &none);
+    shot(&mut f, "videos", 1110, 660, 1.0, &none);
+    // Accueil, avec les vidéos ci-dessus et le bandeau « pas en administrateur ».
+    f.tab = Tab::Home;
+    shot(&mut f, "home", 1110, 660, 1.0, &none);
+    shot(&mut f, "home-min", 1313, 700, 1.25, &none);
+    f.cfg.clipping = false;
+    f.admin_note_closed = true;
+    shot(&mut f, "home-off", 1110, 660, 1.0, &none);
+    f.cfg.clipping = true;
     f.tab = Tab::Drivers;
     f.on(&Event::Driver { status: "update".into(), installed: "621.01".into(), latest: "626.14".into(), error: String::new() });
-    shot(&mut f, "drivers", 900, 620, 1.0, &none);
+    shot(&mut f, "drivers", 1110, 660, 1.0, &none);
     f.tab = Tab::Tools;
     f.on(&Event::Clean(vec![
         CleanScan { id: "temp".into(), name: "Fichiers temporaires".into(), bytes: 1_840_000_000, files: 4213, admin: false, default: true, warn: String::new() },
@@ -112,11 +151,11 @@ fn every_tab() {
     ]));
     f.on(&Event::Ram { before: 4_100_000_000, after: 9_600_000_000, total: 16_000_000_000 });
     f.on(&Event::Toast { kind: Toast::Clip, text: "Clip enregistré · 3 min 00 s".into(), path: Some(r"C:\Users\Joueur\Videos\Clipper\Clip.mp4".into()) });
-    shot(&mut f, "tools", 900, 620, 1.0, &none);
+    shot(&mut f, "tools", 1110, 660, 1.0, &none);
     // Mise à l'échelle 150 % : mêmes proportions, texte net.
     f.tab = Tab::Clip;
     f.toasts.clear();
-    shot(&mut f, "clip-150", 1350, 930, 1.5, &none);
+    shot(&mut f, "clip-150", 1665, 990, 1.5, &none);
 }
 
 #[test]

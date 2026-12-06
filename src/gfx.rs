@@ -138,17 +138,20 @@ fn fonts() -> &'static [fontdue::Font; 6] {
     static FONTS: OnceLock<[fontdue::Font; 6]> = OnceLock::new();
     FONTS.get_or_init(|| {
         let f = |b: &[u8]| fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).expect("police embarquée");
-        // Texte : Arial de Windows (lue sur le disque, jamais copiée dans Clipper : sa licence ne le permet pas).
-        // Arial n'a que normal et gras : 400/500 -> normal, 600/700 -> gras. Absente : Geist embarquée.
+        // Texte : Segoe UI de Windows (lue sur le disque, jamais copiée dans Clipper : sa licence ne le permet
+        // pas), dessinée pour l'écran : plus nette qu'Arial aux petites tailles, où Arial sans hinting paraissait
+        // pixelisée. 400/500 -> normal, 600 -> semi-gras, 700 -> gras. Absente : Arial, sinon Geist embarquée.
         let sys = |file: &str| {
             let dir = std::env::var_os("WINDIR").map_or(std::path::PathBuf::from(r"C:\Windows"), std::path::PathBuf::from);
             std::fs::read(dir.join("Fonts").join(file)).ok().and_then(|b| fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).ok())
         };
-        let (reg, bold) = (sys("arial.ttf"), sys("arialbd.ttf"));
+        let reg = sys("segoeui.ttf").or_else(|| sys("arial.ttf"));
+        let semi = sys("seguisb.ttf").or_else(|| sys("arialbd.ttf"));
+        let bold = sys("segoeuib.ttf").or_else(|| sys("arialbd.ttf"));
         [
             reg.clone().unwrap_or_else(|| f(include_bytes!("../assets/geist-400.ttf"))),
             reg.unwrap_or_else(|| f(include_bytes!("../assets/geist-500.ttf"))),
-            bold.clone().unwrap_or_else(|| f(include_bytes!("../assets/geist-600.ttf"))),
+            semi.unwrap_or_else(|| f(include_bytes!("../assets/geist-600.ttf"))),
             bold.unwrap_or_else(|| f(include_bytes!("../assets/geist-700.ttf"))),
             f(include_bytes!("../assets/geist-mono-400.ttf")),
             f(include_bytes!("../assets/geist-mono-500.ttf")),
@@ -326,6 +329,12 @@ fn icon_src(name: &str) -> &'static [(&'static str, IconKind)] {
         "b-stats" => &[("R4 4 16 16 2", S(1.7)), ("M8 15v-3M12 15V9M16 15v-5", S(1.7))],
         "b-set" => &[("O12 12 3", S(1.7)), ("M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8", S(1.7))],
         "spk1" => &[("M4 9.5h3.5L12 5.5v13l-4.5-4H4z", S(1.8)), ("M15.5 9a4.5 4.5 0 0 1 0 6", S(1.8))],
+        // Barre latérale de la fenêtre
+        "home" => &[("M4 10.5 12 4l8 6.5V20h-5.5v-5.5h-5V20H4z", S(1.7))],
+        "video" => &[("R3 5.5 18 13 2", S(1.7)), ("M10.5 9.5l4 2.5-4 2.5z", S(1.7))],
+        "sliders" => &[("M4 7h10M18 7h2M4 17h4M12 17h8", S(1.7)), ("O16 7 2", S(1.7)), ("O10 17 2", S(1.7))],
+        "perf" => &[("M4 19V5M4 19h16M8 15l3.5-4 3 2.5L20 7", S(1.7))],
+        "tools" => &[("M14.5 5.5a4 4 0 0 0 4 5.5L10 19.5a2.1 2.1 0 0 1-3-3L15.5 8a4 4 0 0 0-1-2.5z", S(1.7))],
         "logo" => &[("M10 8V15A2 2 0 0 0 14 15V6A4 4 0 0 0 6 6V16A6 6 0 0 0 18 16V7", S(2.1))],
         _ => &[],
     }

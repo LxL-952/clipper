@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab {
+    /// Accueil : ce que fait Clipper, les raccourcis, les derniers clips (front_home.rs).
+    Home,
     Clip,
     Audio,
     Videos,
@@ -28,6 +30,7 @@ pub enum Tab {
 impl Tab {
     pub fn name(self) -> &'static str {
         match self {
+            Tab::Home => "home",
             Tab::Clip => "clip",
             Tab::Audio => "audio",
             Tab::Videos => "videos",
@@ -38,7 +41,7 @@ impl Tab {
         }
     }
     pub fn parse(s: &str) -> Option<Tab> {
-        [Tab::Clip, Tab::Audio, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced].into_iter().find(|t| t.name() == s)
+        [Tab::Home, Tab::Clip, Tab::Audio, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced].into_iter().find(|t| t.name() == s)
     }
 }
 
@@ -137,7 +140,7 @@ pub struct Front {
     /// Dernière section ouverte par `grp` en mode sous-onglets : affichée ou non (lu par `grp_end`).
     grp_sub: Option<bool>,
     // raccourcis
-    pub hk: [Option<String>; 5],
+    pub hk: [Option<String>; 6],
     pub conflicts: Vec<String>,
     pub hk_wait: Option<usize>,
     // barre de titre
@@ -153,6 +156,12 @@ pub struct Front {
     pub free: HashMap<PathBuf, u64>,
     // vidéos
     pub vids: Option<Vec<Vid>>,
+    /// Liste des vidéos déjà demandée par l'accueil (une fois par ouverture).
+    pub home_asked: bool,
+    /// Dernier jeu clippé et son icône à la taille d'affichage (taille en pixels, relu après chaque clip).
+    pub game: Option<(u32, Option<(String, Option<tiny_skia::Pixmap>)>)>,
+    /// Marque-pages de la vidéo affichée, lus une fois par vidéo.
+    pub marks: Option<(PathBuf, Vec<f64>)>,
     pub v_sel: Option<PathBuf>,
     /// Vidéos cochées (Ctrl+clic, Maj+clic, case, Ctrl+A) : supprimées d'un coup.
     pub v_multi: std::collections::HashSet<PathBuf>,
@@ -203,9 +212,10 @@ pub struct Front {
     pub t_start: Instant,
 }
 
-pub const HK: [(&str, &str, &str); 5] = [
+pub const HK: [(&str, &str, &str); 6] = [
     ("clip", "key_clip", "Enregistrer un clip"), ("rec", "key_rec", "Démarrer / arrêter le REC"), ("bar", "key_bar", "Ouvrir la barre"),
     ("overlay", "key_overlay", "Afficher les statistiques"), ("clipping", "key_clipping", "Activer / désactiver le clipping"),
+    ("mark", "key_mark", "Marquer un moment fort"),
 ];
 
 /// « Alt+KeyX » -> « Alt+X ».
@@ -306,7 +316,7 @@ impl Front {
         }
         Front {
             player,
-            tab: init["tab"].as_str().and_then(Tab::parse).unwrap_or(Tab::Clip),
+            tab: init["tab"].as_str().and_then(Tab::parse).unwrap_or(Tab::Home),
             out: vec![],
             encoders: init["encoders"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(String::from)).collect(),
             native: (init["native"][0].as_u64().unwrap_or(1920) as u32, init["native"][1].as_u64().unwrap_or(1080) as u32),
@@ -336,7 +346,7 @@ impl Front {
             fader_hold: None,
             sub_on: None,
             grp_sub: None,
-            hk: [hk("clip"), hk("rec"), hk("bar"), hk("overlay"), hk("clipping")],
+            hk: [hk("clip"), hk("rec"), hk("bar"), hk("overlay"), hk("clipping"), hk("mark")],
             conflicts: init["hotkey_conflicts"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(pretty)).collect(),
             hk_wait: None,
             update: init["update"].as_str().map(String::from),
@@ -347,6 +357,9 @@ impl Front {
             rec_t0: now - Duration::from_secs(init["rec_secs"].as_u64().unwrap_or(0)),
             free: HashMap::new(),
             vids: None,
+            home_asked: false,
+            game: None,
+            marks: None,
             v_sel: None,
             v_multi: Default::default(),
             v_pending: None,
@@ -430,7 +443,7 @@ impl Front {
         }
         self.tab = t;
         match t {
-            Tab::Videos => self.send(Cmd::Videos),
+            Tab::Videos | Tab::Home => self.send(Cmd::Videos),
             Tab::Drivers if !self.drv.asked => self.check_driver(),
             _ => {}
         }
@@ -444,6 +457,15 @@ impl Front {
 
     pub fn toast(&mut self, kind: &str, text: &str, path: Option<PathBuf>) {
         self.toasts.push(Toast { kind: kind.into(), text: text.into(), path, t0: Instant::now(), out: None });
+    }
+
+    /// Marque-pages de la vidéo affichée (en secondes depuis son début).
+    pub fn marks_of_current(&mut self) -> Vec<f64> {
+        let Some(p) = self.cur().map(|v| v.path.clone()) else { return vec![] };
+        if self.marks.as_ref().is_none_or(|(q, _)| *q != p) {
+            self.marks = Some((p.clone(), crate::library::read_marks(&p)));
+        }
+        self.marks.as_ref().map(|(_, m)| m.clone()).unwrap_or_default()
     }
 
     pub fn cur(&self) -> Option<&Vid> {
@@ -499,7 +521,7 @@ impl Front {
                 }
             }
             Event::Hotkeys { keys, conflicts } => {
-                self.hk = [keys.clip.clone(), keys.rec.clone(), keys.bar.clone(), keys.overlay.clone(), keys.clipping.clone()];
+                self.hk = [keys.clip.clone(), keys.rec.clone(), keys.bar.clone(), keys.overlay.clone(), keys.clipping.clone(), keys.mark.clone()];
                 self.conflicts = conflicts.iter().map(|c| pretty(c)).collect();
             }
             Event::UpdateReady => self.upd_ready = true,
@@ -519,7 +541,8 @@ impl Front {
             }
             Event::Toast { kind, text, path } => {
                 self.toast(kind.name(), text, path.clone());
-                if self.tab == Tab::Videos && *kind != ToastKind::Error {
+                self.game = None; // un clip vient peut-être d'un autre jeu
+                if matches!(self.tab, Tab::Videos | Tab::Home) && *kind != ToastKind::Error {
                     self.send(Cmd::Videos);
                 }
             }
@@ -668,9 +691,12 @@ impl Front {
             self.player_view(ui, r(0.0, 0.0, w, h), 0.0);
         } else {
             self.titlebar(ui, w);
-            let body = r(1.0, 51.0, w - 2.0, h - 52.0);
+            // Barre latérale à gauche, l'onglet à droite (même largeur qu'avant pour les onglets à deux colonnes).
+            self.rail(ui, r(1.0, 51.0, crate::front_home::RAIL_W, h - 52.0));
+            let body = r(1.0 + crate::front_home::RAIL_W, 51.0, w - 2.0 - crate::front_home::RAIL_W, h - 52.0);
             self.sub_on = None; // chaque onglet déclare ses sous-onglets en se dessinant
             match self.tab {
+                Tab::Home => self.tab_home(ui, body),
                 Tab::Clip => self.tab_clip(ui, body),
                 Tab::Audio => self.tab_audio(ui, body),
                 Tab::Videos => self.tab_videos(ui, body),
@@ -809,7 +835,7 @@ impl Front {
     }
 
     /// Info-bulle sous un bouton survolé plus de 0,5 s (un seul calque, rien tant que la souris bouge ailleurs).
-    fn tooltip(&mut self, ui: &mut Ui, wid: u64, q: R, text: &str) {
+    pub(crate) fn tooltip(&mut self, ui: &mut Ui, wid: u64, q: R, text: &str) {
         let hot = ui.hot(q) && ui.s.active == 0;
         match self.tip {
             Some((i, _)) if i == wid && !hot => self.tip = None,
@@ -832,56 +858,12 @@ impl Front {
         let c = &mut *ui.c;
         // Barre de 51 px (avant 45) : les onglets ne touchent plus le filet, contenu centré (+3 px).
         c.rect(r(1.0, 50.0, w - 2.0, 1.0), pal::LINE);
-        crate::gfx::logo(c, 15.0, 16.0, 20.0, 1.0, tiny_skia::Transform::identity());
-        c.text(44.0, 4.0, 44.0, "Clipper", F::s(14.0, 600).ls(-0.01), pal::TEXT);
-        let mut x = 44.0 + text_w("Clipper", F::s(14.0, 600).ls(-0.01)) + 14.0 + 6.0;
-        // onglets
-        let tabs: [(Tab, &str); 7] = [
-            (Tab::Clip, "Clipper"), (Tab::Audio, "Audio"), (Tab::Stats, "Statistiques"), (Tab::Videos, "Vidéos"), (Tab::Drivers, "Pilotes"), (Tab::Tools, "Outils"),
-            (Tab::Advanced, "Avancé"),
-        ];
-        let f = F::s(13.0, 500);
-        let badge = (self.drv.status == "update").then(|| self.drv.latest.clone());
-        let widths: Vec<f32> = tabs
-            .iter()
-            .map(|(t, l)| {
-                22.0 + text_w(l, f) + if *t == Tab::Clip { 14.0 } else { 0.0 } + if *t == Tab::Drivers { badge.as_ref().map_or(0.0, |b| 8.0 + text_w(b, F::m(11.0, 400))) } else { 0.0 }
-            })
-            .collect();
-        // Écarts de 2 px entre onglets : un de moins que le nombre d'onglets (avant : 4 en dur, prévu pour 5
-        // onglets ; avec 7, « Avancé » dépassait du cadre).
-        let total = widths.iter().sum::<f32>() + 8.0 + 2.0 * (tabs.len() as f32 - 1.0);
-        let bx = r(x, 7.0, total, 38.0);
-        ui.c.rrect(bx, 7.0, pal::WELL);
-        ui.c.border(bx, 7.0, 1.0, pal::LINE);
-        x += 4.0;
-        let mut pick = None;
-        for (i, (t, label)) in tabs.iter().enumerate() {
-            let cell = r(x, 11.0, widths[i], 30.0);
-            let on = self.tab == *t;
-            let hot = ui.hot(cell);
-            if ui.click(idn("tab", i), cell) {
-                pick = Some(*t);
-            }
-            if on {
-                ui.c.rrect(r(cell.x, cell.y + 1.0, cell.w, cell.h), 5.0, pal::BLACK.a(0.4));
-                ui.c.rrect(cell, 5.0, pal::RAISE);
-                ui.c.rect(r(cell.x + 2.0, cell.y, cell.w - 4.0, 1.0), pal::WHITE.a(0.05));
-            }
-            let mut tx = cell.x + 11.0;
-            if *t == Tab::Clip {
-                ui.led(tx + 3.0, cell.cy(), 6.0, pal::OK);
-                tx += 14.0;
-            }
-            tx += ui.c.text(tx, cell.y, cell.h, label, f, if on || hot { pal::TEXT } else { pal::TEXT3 });
-            if let (Tab::Drivers, Some(b)) = (*t, &badge) {
-                ui.c.text(tx + 8.0, cell.y, cell.h, b, F::m(11.0, 400), pal::WARN);
-            }
-            x += widths[i] + 2.0;
-        }
-        if let Some(t) = pick {
-            self.select_tab(t);
-        }
+        // Fond de la barre de titre au-dessus de la barre latérale, de la même couleur qu'elle.
+        c.rect(r(1.0, 1.0, crate::front_home::RAIL_W, 49.0), pal::GROUND);
+        crate::gfx::logo(c, 17.0, 15.0, 20.0, 1.0, tiny_skia::Transform::identity());
+        let x = 44.0 + c.text(44.0, 4.0, 44.0, "Clipper", F::s(14.5, 700).ls(-0.01), pal::TEXT) + 7.0;
+        c.text(x, 5.0, 44.0, env!("CARGO_PKG_VERSION"), F::s(11.5, 500), pal::OFF);
+        // (Onglets : dans la barre latérale, voir front_home.rs.)
         // côté droit, de droite à gauche
         let mut rx = w - 1.0 - 6.0 - 36.0;
         let q = r(rx, 9.0, 36.0, 32.0);
@@ -938,45 +920,7 @@ impl Front {
                 ui.c.text_in(b, 0, &text, F::s(12.0, 500), pal::TEXT);
             });
         }
-        // Pas en administrateur : bandeau en haut à droite, sur tous les onglets. La croix le masque jusqu'au
-        // prochain lancement ; sinon il reste, tant que Clipper ne tourne pas en administrateur.
-        if !self.elevated && !self.admin_note_closed {
-            let bw = 340.0;
-            let on = self.cfg.admin_mode;
-            let text = if on {
-                "« Démarrer en administrateur » est activé, mais Clipper n'a pas pu s'élever. **FPS, temps d'image et 1 % low** restent vides."
-            } else {
-                "**FPS, temps d'image et 1 % low** de l'overlay restent vides, et le nettoyage de la RAM demande l'autorisation à chaque fois."
-            };
-            let sp = md(text, F::s(12.0, 400), pal::TEXT2, 600, pal::TEXT);
-            let tw = bw - 33.0 - 46.0;
-            let th = ui.c.para(0.0, 0.0, tw, 17.4, &sp, false);
-            // Sous la barre des sous-onglets (y = 51 + 77) : ne cache pas la navigation.
-            let q = r(w - 16.0 - bw, 51.0 + 77.0, bw, 12.0 + 20.0 + 4.0 + th + 10.0 + 32.0 + 12.0);
-            let label = if on { "Relancer en administrateur" } else { "Activer" };
-            let busy = self.admin_busy;
-            ui.cover(q);
-            let (close, go) = ui.overlay(|ui| {
-                ui.c.shadow(q, 8.0, 8.0, 14.0, pal::BLACK.a(0.5));
-                ui.c.rrect(q, 8.0, hex(0x151a14).a(0.97));
-                ui.c.border(q, 8.0, 1.0, pal::WARN.a(0.4));
-                ui.c.icon("lock", q.x + 11.0, q.y + 15.0, 15.0, pal::WARN);
-                ui.c.text(q.x + 33.0, q.y + 12.0, 20.0, "Pas en mode administrateur", F::s(14.0, 600), pal::TEXT);
-                ui.c.para(q.x + 33.0, q.y + 36.0, tw, 17.4, &sp, true);
-                let close = ui.wbtn(id("adm-x"), r(q.right() - 38.0, q.y + 10.0, 28.0, 28.0), "x", false);
-                let go = ui.btn(id("adm-go"), r(q.x + 33.0, q.bottom() - 44.0, Ui::btn_w(label, false, Btn::P), 32.0), label, None, Btn::P.off(busy));
-                (close, go)
-            });
-            if close {
-                self.admin_note_closed = true;
-            } else if go && on {
-                self.send(Cmd::RelaunchAdmin);
-            } else if go {
-                // Une seule autorisation Windows, puis relance en administrateur (voir « Avancé »).
-                self.admin_busy = true;
-                self.send(Cmd::AdminMode(true));
-            }
-        }
+        // (Pas en administrateur : bandeau de l'accueil, voir front_home.rs.)
         // bandeau des réglages
         let mut bottom = h - 16.0;
         if let Some((t, hint, _)) = self.save_msg.clone() {
@@ -1055,15 +999,19 @@ impl Front {
         }
         // menu du clic droit sur un clip
         if let Some((path, (mx, my))) = self.ctx.clone() {
-            let items: [(&str, &'static str, &str, bool); 5] = [
+            let items: [(&str, &'static str, &str, bool); 9] = [
                 ("play", "clip", "Lire ici", false),
                 ("open", "arrow", "Ouvrir avec le lecteur", false),
                 ("open_folder", "folder", "Ouvrir le dossier", false),
+                ("discord10", "dl", "Pour Discord (10 Mo)", false),
+                ("discord50", "dl", "Pour Discord Nitro (50 Mo)", false),
+                ("vfill", "screen", "Vertical, image entière", false),
+                ("vcrop", "screen", "Vertical, recadré au centre", false),
                 ("rename", "pen", "Renommer", false),
                 ("delete", "trash", "Supprimer", true),
             ];
-            let mh = 8.0 + 5.0 * 32.0 + 9.0;
-            let q = r(mx.min(w - 218.0), my.min(h - mh - 8.0), 210.0, mh);
+            let mh = 8.0 + items.len() as f32 * 32.0 + 9.0;
+            let q = r(mx.min(w - 238.0), my.min(h - mh - 8.0).max(8.0), 230.0, mh);
             ui.s.block = Some(q);
             let mut chosen = None;
             ui.overlay(|ui| {
@@ -1095,6 +1043,10 @@ impl Front {
                 match act {
                     "open" => self.send(Cmd::Video(VideoAct::Open, path)),
                     "open_folder" => self.send(Cmd::Video(VideoAct::OpenFolder, path)),
+                    "discord10" => self.send(Cmd::Video(VideoAct::Discord(10_000_000), path)),
+                    "discord50" => self.send(Cmd::Video(VideoAct::Discord(50_000_000), path)),
+                    "vfill" => self.send(Cmd::Video(VideoAct::Vertical(true), path)),
+                    "vcrop" => self.send(Cmd::Video(VideoAct::Vertical(false), path)),
                     "play" => {
                         self.pick(Some(path));
                         self.player.toggle();

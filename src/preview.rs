@@ -10,8 +10,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Taille d'une image de la planche, en pixels.
-const TW: u32 = 160;
-const TH: u32 = 90;
+pub const TW: u32 = 256;
+pub const TH: u32 = 144;
 
 #[derive(Default)]
 pub struct Preview {
@@ -50,7 +50,7 @@ impl Preview {
         let n = cols * (img.height() / TH).max(1);
         let i = ((t / crate::library::strip_step(secs)).round() as u32).min(n - 1);
         let (sx, sy) = ((i % cols) * TW, (i / cols) * TH);
-        // Une image de la planche, recopiée pixel pour pixel (160x90 à l'écran, quelle que soit l'échelle).
+        // Une image de la planche (256x144 pixels d'écran au plus, quelle que soit l'échelle).
         let mut tile = vec![0u8; (TW * TH * 4) as usize];
         let stride = (img.width() * 4) as usize;
         for row in 0..TH as usize {
@@ -58,7 +58,7 @@ impl Preview {
             tile[row * TW as usize * 4..(row + 1) * TW as usize * 4].copy_from_slice(&img.data()[s0..s0 + TW as usize * 4]);
         }
         let s = ui.c.s;
-        // 160x90 pixels d'écran, mais au plus 42 % de la largeur du lecteur (le petit lecteur de l'app :
+        // 256x144 pixels d'écran, mais au plus 42 % de la largeur du lecteur (le petit lecteur de l'app :
         // l'aperçu en couvrait plus de la moitié). Réduit alors une fois, en bilinéaire.
         let w = (TW as f32 / s).min(area.w * 0.42).round();
         let h = (w * 9.0 / 16.0).round();

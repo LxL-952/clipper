@@ -202,16 +202,45 @@ pub fn open<T: 'static>(kind: Kind, target: &EventLoopWindowTarget<T>) -> Option
     use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows};
     let mut wb = WindowBuilder::new().with_title("Clipper").with_decorations(false).with_window_icon(tao::window::Icon::from_resource(1, None).ok()).with_visible(false);
     wb = match kind {
-        Kind::Main => wb.with_inner_size(LogicalSize::new(900.0, 620.0)).with_min_inner_size(LogicalSize::new(840.0, 520.0)),
+        Kind::Main => wb.with_inner_size(LogicalSize::new(1110.0, 660.0)).with_min_inner_size(LogicalSize::new(1050.0, 560.0)),
         Kind::Bar => wb.with_inner_size(LogicalSize::new(BAR_W, BAR_H)).with_always_on_top(true).with_skip_taskbar(true).with_focused(false).with_resizable(false).with_undecorated_shadow(false),
     };
     let window = wb.build(target).ok()?;
     if kind == Kind::Bar {
         layered_tool_window(&window);
+    } else {
+        restore_pos(&window);
     }
     let sz = window.inner_size();
     let canvas = if kind == Kind::Main { Canvas::new(sz.width, sz.height, window.scale_factor() as f32) } else { Canvas::new(1, 1, 1.0) };
     Some(Win { window, kind, canvas, input: Input { mouse: (-1.0, -1.0), ..Default::default() }, st: UiState::default(), last_click: None, hand: false, layered: None })
+}
+
+/// Place de la fenêtre principale, gardée d'une ouverture à l'autre (« fenetre.txt » : x y en pixels réels) :
+/// elle se rouvre sur l'écran où on l'a laissée (2e écran), pas toujours sur l'écran principal.
+fn pos_file() -> std::path::PathBuf {
+    crate::config::dir().join("fenetre.txt")
+}
+
+pub fn save_pos(w: &Window) {
+    if let Ok(p) = w.outer_position() {
+        let _ = std::fs::write(pos_file(), format!("{} {}", p.x, p.y));
+    }
+}
+
+/// Seulement si ce coin est encore sur un écran branché (écran débranché depuis : place par défaut).
+fn restore_pos(w: &Window) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
+    let Some((x, y)) = std::fs::read_to_string(pos_file()).ok().and_then(|s| {
+        let mut it = s.split_whitespace().map(|v| v.parse::<i32>().ok());
+        Some((it.next()??, it.next()??))
+    }) else {
+        return;
+    };
+    if !unsafe { MonitorFromPoint(POINT { x: x + 60, y: y + 20 }, MONITOR_DEFAULTTONULL) }.is_null() {
+        w.set_outer_position(PhysicalPosition::new(x, y));
+    }
 }
 
 /// WS_EX_TOOLWINDOW : ni barre des tâches ni Alt+Tab. WS_EX_LAYERED : transparence par pixel.

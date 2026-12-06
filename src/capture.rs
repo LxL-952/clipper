@@ -512,7 +512,7 @@ fn hmonitor(gdi: &str) -> Option<usize> {
 
 /// ffprobe.exe à côté de ffmpeg.exe : seul le nom du fichier change (avant, tout le chemin était réécrit et un
 /// dossier « ffmpeg-7.1-full » devenait « ffprobe-7.1-full », introuvable).
-fn ffprobe(cfg: &Config) -> String {
+pub(crate) fn ffprobe(cfg: &Config) -> String {
     let p = Path::new(&cfg.ffmpeg);
     match p.file_name().and_then(|n| n.to_str()) {
         Some(n) => p.with_file_name(n.replace("ffmpeg", "ffprobe")).to_string_lossy().into_owned(),
@@ -1163,13 +1163,15 @@ fn purge_if_format_changed(cfg: &Config, native: (u32, u32), dir: &Path, pipes: 
 /// Restes d'un clip interrompu (Clipper fermé pendant l'assemblage) : « Clip … .mp4.part » sans index,
 /// illisible, et la liste « Clip … .txt ». Au démarrage aucun assemblage ne tourne : on les supprime.
 pub fn clean_leftovers(out_dir: &Path) {
-    let ours = |n: &str| n.starts_with("Clip ") || n.starts_with("REC ");
+    // « X.mp4.part » (clip en cours d'assemblage) et sa liste « X.txt » (commence par « file '»).
+    let part = |n: &str| [".mp4.part", ".mkv.part", ".mov.part"].iter().any(|s| n.ends_with(s));
+    let list = |p: &Path| std::fs::read_to_string(p).is_ok_and(|t| t.starts_with("file '"));
     // Le dossier de sortie et ses dossiers de jeu (un niveau) : depuis la 1.1, les clips vont dans « ClipperJeu ».
     let subs = std::fs::read_dir(out_dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path());
     for dir in std::iter::once(out_dir.to_path_buf()).chain(subs) {
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if ours(&name) && (name.ends_with(".part") || name.ends_with(".txt")) {
+            if part(&name) || name.ends_with(".txt") && list(&e.path()) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -1236,25 +1238,32 @@ fn concat_once(cfg: &Config, input: crate::clipplan::Input, list: &Path, part: &
     ok
 }
 
+fn local_time() -> windows_sys::Win32::Foundation::SYSTEMTIME {
+    unsafe {
+        let mut t = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+        t
+    }
+}
+
 /// "2026-11-07 21-14-03" en heure locale.
 fn stamp() -> String {
-    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-    let t = unsafe {
-        let mut t = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        t
-    };
+    let t = local_time();
     format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
 /// Assemble le fichier ; contrôle, miniature et planche d'aperçus suivent en tâche de fond.
 fn save(cfg: &Config, snap: &Snapshot, kind: &str, target: f64) -> Result<(PathBuf, f64), String> {
     std::fs::create_dir_all(&cfg.out_dir).map_err(|e| format!("Dossier de sortie inaccessible : {e}"))?;
-    let mut out = cfg.out_dir.join(format!("{kind} {}.{}", stamp(), cfg.container));
-    // Deux enregistrements dans la même seconde : le second ne remplace pas le premier.
+    // « VALORANT 06-12-2026 00h37 » : le jeu est le nom du dossier de jeu (« Clip » hors d'un dossier de jeu).
+    let game = cfg.out_dir.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.eq_ignore_ascii_case("clipper")).unwrap_or_default();
+    let t = local_time();
+    let base = crate::library::clip_name(&game, kind == "REC", (t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute));
+    let mut out = cfg.out_dir.join(format!("{base}.{}", cfg.container));
+    // Deux enregistrements dans la même minute : le second ne remplace pas le premier.
     let mut n = 2;
     while out.exists() {
-        out = cfg.out_dir.join(format!("{kind} {} ({n}).{}", stamp(), cfg.container));
+        out = cfg.out_dir.join(format!("{base} ({n}).{}", cfg.container));
         n += 1;
     }
     // Clip : pile la durée du buffer. L'excédent du début est gardé dans le fichier mais marqué « à ne pas
@@ -1263,6 +1272,11 @@ fn save(cfg: &Config, snap: &Snapshot, kind: &str, target: f64) -> Result<(PathB
     let trim = crate::clipplan::trim(snap.media, target, kind == "Clip" && cfg.container != "mkv");
     concat(cfg, &snap.parts, &out, trim)?;
     let want = crate::clipplan::expected(snap.media, snap.secs, trim, target);
+    // Marque-pages posés pendant ce que montre le clip : rangés avec lui, en secondes depuis son début.
+    let marks = marks_in(&MARKS.lock().unwrap(), snap.at, want);
+    if !marks.is_empty() {
+        crate::library::write_marks(&out, &marks);
+    }
     let (cfg, file) = (cfg.clone(), out.clone());
     // Après l'annonce du clip, à priorité « inactive ». Avant, la miniature était faite avant d'annoncer le
     // clip (~0,2 s de plus à chaque fois).
@@ -1385,6 +1399,24 @@ pub fn verify(cfg: &Config, clip: &Path, want: f64) -> bool {
     bad.is_empty()
 }
 
+/// Marque-pages posés (horloge du buffer, timeline::now), les plus anciens oubliés au-delà de 500.
+static MARKS: Mutex<Vec<f64>> = Mutex::new(vec![]);
+
+/// Marque-page (raccourci) : l'instant présent, rangé plus tard avec le clip ou le REC qui le contient.
+pub fn mark() {
+    let mut m = MARKS.lock().unwrap();
+    m.push(crate::timeline::now());
+    if m.len() > 500 {
+        m.drain(..250);
+    }
+}
+
+/// Marques comprises dans un clip qui finit à `end` et montre `secs` secondes, depuis le début du clip.
+fn marks_in(all: &[f64], end: f64, secs: f64) -> Vec<f64> {
+    let start = end - secs;
+    all.iter().filter(|t| **t >= start && **t <= end).map(|t| t - start).collect()
+}
+
 /// Vrai quand aucun ffmpeg de capture ne tourne (clipping désactivé ou au repos).
 pub fn is_idle() -> bool {
     !CAPTURING.load(Ordering::Relaxed)
@@ -1414,6 +1446,8 @@ pub struct Snapshot {
     pin: Option<u64>,
     /// Copie du segment en cours d'écriture, arrêtée à sa dernière image entière.
     tail: Option<PathBuf>,
+    /// Instant de l'appui sur l'horloge du buffer (fin du clip) : place les marque-pages.
+    at: f64,
 }
 
 impl Drop for Snapshot {
@@ -1443,7 +1477,7 @@ fn take<T>(dir: &Path, fps: u32, pick: impl FnOnce(&mut crate::registry::Registr
         crate::log(&format!("horloge du buffer : {n} segments datés, {runs} capture(s), plus ancien il y a {age:.1} s, {} sur le disque", numbers.len()));
         r
     };
-    let mut snap = Snapshot { parts: vec![], secs, media: Some(0.0), pin, tail: None };
+    let mut snap = Snapshot { parts: vec![], secs, media: Some(0.0), pin, tail: None, at: now };
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     for part in picked {
         let mut paths: Vec<PathBuf> = part.segs.iter().filter_map(|n| files.iter().find(|p| seg_number(p) == *n).cloned()).collect();
@@ -1821,6 +1855,15 @@ mod segs {
         assert_eq!(s.len(), 2);
         assert!(s.iter().all(|p| !p.to_string_lossy().contains("rec-")));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Marque-pages : seuls ceux de la partie montrée, comptés depuis le début du clip.
+    #[test]
+    fn marks_land_inside_the_clip() {
+        // Clip de 60 s qui finit à t = 1000 : de 940 à 1000.
+        let m = super::marks_in(&[900.0, 941.5, 999.0, 1001.0], 1000.0, 60.0);
+        assert_eq!(m, vec![1.5, 59.0]);
+        assert!(super::marks_in(&[], 10.0, 5.0).is_empty());
     }
 
     /// REC raté : ses morceaux quittent le buffer, dans l'ordre, avec la liste pour ffmpeg.

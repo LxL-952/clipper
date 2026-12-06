@@ -14,6 +14,9 @@ mod front;
 mod front_a;
 mod front_b;
 mod front_c;
+mod front_home;
+mod gameicon;
+mod discord;
 mod gfx;
 mod gpus;
 mod keepalive;
@@ -281,7 +284,11 @@ fn game_folder(cfg: &Config, focused: isize) -> String {
     let mut buf = [0u16; 128];
     let n = unsafe { GetWindowTextW(h, buf.as_mut_ptr(), 128) }.max(0) as usize;
     let title = String::from_utf16_lossy(&buf[..n]);
-    folder_name(&title, &exe)
+    let folder = folder_name(&title, &exe);
+    // Dernier jeu clippé et son icône, pour la barre latérale de la fenêtre (hors du chemin du clip).
+    let f = folder.clone();
+    std::thread::spawn(move || gameicon::remember(&f, pid));
+    folder
 }
 
 /// Titre nettoyé pour un nom de dossier Windows (sans ™ ® ni caractères interdits), sinon le nom de l'exe.
@@ -329,7 +336,7 @@ fn list_videos(cfg: &Config, limit: Option<usize>) -> ev::Event {
             library::migrate_thumbs(&p);
             ev::Video {
                 name: p.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-                rec: stem.starts_with("REC"),
+                rec: library::is_rec(&stem),
                 thumb: library::thumb_key(&p),
                 bytes,
                 secs: pr.secs,
@@ -371,6 +378,7 @@ struct Keys {
     bar: Option<HotKey>,
     overlay: Option<HotKey>,
     clipping: Option<HotKey>,
+    mark: Option<HotKey>,
     /// Raccourcis demandés mais pris par une autre app (NVIDIA, AMD…).
     conflicts: Vec<String>,
 }
@@ -399,7 +407,8 @@ fn register_keys(mgr: &GlobalHotKeyManager, cfg: &Config) -> Keys {
     };
     let (clip, rec, bar, overlay) = (register(&cfg.key_clip), register(&cfg.key_rec), register(&cfg.key_bar), register(&cfg.key_overlay));
     let clipping = register(&cfg.key_clipping);
-    Keys { clip, rec, bar, overlay, clipping, conflicts }
+    let mark = register(&cfg.key_mark);
+    Keys { clip, rec, bar, overlay, clipping, mark, conflicts }
 }
 
 /// Fonction donnée au lecteur vidéo : demande un nouveau dessin de la fenêtre depuis n'importe quel fil.
@@ -490,12 +499,12 @@ impl App {
 
     fn hotkeys(&self) -> ev::Hotkeys {
         let k = |k: &Option<HotKey>| k.as_ref().map(pretty);
-        ev::Hotkeys { clip: k(&self.keys.clip), rec: k(&self.keys.rec), bar: k(&self.keys.bar), overlay: k(&self.keys.overlay), clipping: k(&self.keys.clipping) }
+        ev::Hotkeys { clip: k(&self.keys.clip), rec: k(&self.keys.rec), bar: k(&self.keys.bar), overlay: k(&self.keys.overlay), clipping: k(&self.keys.clipping), mark: k(&self.keys.mark) }
     }
 
     /// Nouveaux raccourcis actifs tout de suite : les anciens sont libérés, les nouveaux enregistrés.
     fn rebind_keys(&mut self) {
-        let old: Vec<HotKey> = [self.keys.clip, self.keys.rec, self.keys.bar, self.keys.overlay, self.keys.clipping].into_iter().flatten().collect();
+        let old: Vec<HotKey> = [self.keys.clip, self.keys.rec, self.keys.bar, self.keys.overlay, self.keys.clipping, self.keys.mark].into_iter().flatten().collect();
         if let Err(e) = self.hotkeys.unregister_all(&old) {
             log(&format!("raccourcis : libération impossible ({e})"));
         }
@@ -889,7 +898,8 @@ impl App {
             Cmd::PickFolder(key) => {
                 let cur = if key == "buffer_dir" { &self.cfg.buffer_dir } else { &self.cfg.out_dir };
                 if let Some(dir) = rfd::FileDialog::new().set_directory(cur).pick_folder() {
-                    let dir = if key == "buffer_dir" { dir.join("Clipper-buffer") } else { dir };
+                    // Clips : dans un dossier « Clipper » du dossier choisi (sauf s'il s'appelle déjà ainsi), puis un dossier par jeu.
+                    let dir = if key == "buffer_dir" { dir.join("Clipper-buffer") } else { library::clipper_dir(&dir) };
                     self.set(&key, json!(dir));
                     self.push(&ev::Event::Folder { free_bytes: disk_free(&dir), key, path: dir });
                 }
@@ -1056,7 +1066,7 @@ impl App {
             restart |= !live.contains(&key.split('.').next().unwrap_or(""));
         }
         let Ok(new) = serde_json::from_value::<Config>(v) else { return log("valeurs refusées") };
-        let keys_changed = (&new.key_clip, &new.key_rec, &new.key_bar, &new.key_overlay, &new.key_clipping) != (&self.cfg.key_clip, &self.cfg.key_rec, &self.cfg.key_bar, &self.cfg.key_overlay, &self.cfg.key_clipping);
+        let keys_changed = (&new.key_clip, &new.key_rec, &new.key_bar, &new.key_overlay, &new.key_clipping, &new.key_mark) != (&self.cfg.key_clip, &self.cfg.key_rec, &self.cfg.key_bar, &self.cfg.key_overlay, &self.cfg.key_clipping, &self.cfg.key_mark);
         self.cfg = new;
         if keys_changed {
             self.rebind_keys();
@@ -1091,6 +1101,7 @@ impl App {
     /// Ferme la fenêtre principale : cachée, détruite, son contenu (et le lecteur) libérés.
     fn close_main(&mut self) {
         if let Some(w) = self.main.take() {
+            ui::save_pos(&w.window);
             w.window.set_visible(false);
         }
         *self.front.borrow_mut() = None;
@@ -1166,6 +1177,23 @@ impl App {
                     library::forget(&images);
                 }
             }
+            VideoAct::Discord(max) => {
+                let mb = max / 1_000_000;
+                self.push(&ev::Event::Toast { kind: Toast::Ok, text: format!("Préparation pour Discord (moins de {mb} Mo)…"), path: None });
+                let (c, p) = (self.cfg.clone(), path.to_path_buf());
+                return self.bg(move |_| match discord::export(&c, &p, max) {
+                    Ok((_, size)) => ev::Event::Toast { kind: Toast::Ok, text: format!("Prêt pour Discord ({}), copié. Colle-le dans Discord avec **Ctrl+V**.", front::bytes(size)), path: None },
+                    Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
+                });
+            }
+            VideoAct::Vertical(fill) => {
+                self.push(&ev::Event::Toast { kind: Toast::Ok, text: "Préparation de la version verticale…".into(), path: None });
+                let (c, p) = (self.cfg.clone(), path.to_path_buf());
+                return self.bg(move |_| match discord::vertical(&c, &p, fill) {
+                    Ok(out) => ev::Event::Toast { kind: Toast::Clip, text: "Version verticale prête (TikTok, Shorts), à côté du clip.".into(), path: Some(out) },
+                    Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
+                });
+            }
             VideoAct::Rename(name) => {
                 let clean: String = name.trim().chars().filter(|c| !r#"\/:*?"<>|"#.contains(*c)).collect();
                 if clean.is_empty() {
@@ -1238,6 +1266,14 @@ fn main() {
     overlay::cpu_temp_probe();
     if !boot {
         overlay::scan_installed_games();
+    }
+    // Dossier des clips choisi avant la 1.5 sans être un dossier « Clipper » (« G:\ ») : ses clips passent dans
+    // « G:\Clipper\<jeu> », une fois pour toutes.
+    if let Some(new) = library::move_into_clipper_dir(&cfg.out_dir) {
+        let mut saved = Config::load();
+        saved.out_dir = new.clone();
+        let _ = saved.save();
+        cfg.out_dir = new;
     }
     // Une seule fois au lancement : jamais pendant qu'un clip s'assemble.
     capture::clean_leftovers(&cfg.out_dir);
@@ -1413,6 +1449,10 @@ fn main() {
                     app.toggle_overlay();
                 } else if is(&app.keys.clipping) {
                     app.toggle_clipping();
+                } else if is(&app.keys.mark) && app.cfg.clipping {
+                    // Moment fort : noté sur l'horloge du buffer, rangé avec le clip ou le REC qui le contiendra.
+                    capture::mark();
+                    sound(&app.cfg, sounds::Sound::Mark);
                 }
             }
             Event::UserEvent(UserEvent::Cmd(kind, c)) => app.ipc(kind, c, target),
@@ -1534,6 +1574,9 @@ fn main() {
                 app.buffer.stop();
                 if let Some(a) = &app.audio {
                     a.stop();
+                }
+                if let Some(w) = &app.main {
+                    ui::save_pos(&w.window); // place gardée aussi quand Clipper quitte fenêtre ouverte
                 }
                 for w in [&app.main, &app.bar].into_iter().flatten() {
                     w.window.set_visible(false); // cachées avant d'être détruites : pas d'écran blanc

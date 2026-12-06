@@ -38,6 +38,8 @@ pub struct Hotkeys {
     pub bar: Option<String>,
     pub overlay: Option<String>,
     pub clipping: Option<String>,
+    #[serde(default)]
+    pub mark: Option<String>,
 }
 
 /// Une vidéo du dossier de sortie (onglet Vidéos, derniers clips de la barre).

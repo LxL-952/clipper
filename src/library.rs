@@ -14,7 +14,7 @@ pub fn strip_step(secs: f64) -> f64 {
     (secs / 100.0).max(2.0)
 }
 
-/// Planche d'aperçus d'un clip (« nom~p.jpg » à côté de sa miniature) : une image de 160x90 toutes les
+/// Planche d'aperçus d'un clip (« clé~p2.jpg » à côté de sa miniature) : une image de 256x144 toutes les
 /// `strip_step` secondes, 10 par rangée. Seules les images clés sont décodées (une toutes les 2 s) :
 /// mesuré sur 48 s en 1080p60, 0,5 s de processeur une seule fois, 38 Ko. Priorité « inactive ».
 pub fn make_strip(cfg: &Config, clip: &Path) -> bool {
@@ -27,10 +27,16 @@ pub fn make_strip(cfg: &Config, clip: &Path) -> bool {
     let mut c = crate::capture::ffmpeg(cfg);
     c.creation_flags(crate::proc::hidden(crate::proc::Priority::Idle));
     c.args(["-loglevel", "quiet", "-skip_frame", "nokey", "-i"]).arg(clip);
-    c.args(["-an", "-sn", "-vf", &format!("fps=1/{iv},scale=160:90:force_original_aspect_ratio=decrease,pad=160:90:(ow-iw)/2:(oh-ih)/2,tile=10x{rows}"), "-frames:v", "1", "-q:v", "6", "-y"]);
+    // 256x144 en JPEG q 3, réduit en lanczos (avant : 160x90 en q 6, flou dès 125 % et pâteux).
+    let (w, h) = (crate::preview::TW, crate::preview::TH);
+    c.args(["-an", "-sn", "-vf", &format!("fps=1/{iv},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,tile=10x{rows}"), "-frames:v", "1", "-q:v", "3", "-y"]);
     c.arg(strip_path(clip));
     let Ok(mut ch) = c.spawn() else { return false };
-    ch.wait().is_ok_and(|s| s.success())
+    let ok = ch.wait().is_ok_and(|s| s.success());
+    if ok {
+        let _ = std::fs::remove_file(dir().join(format!("{}~p.jpg", thumb_key(clip)))); // ancienne planche 160x90
+    }
+    ok
 }
 
 /// Clé des miniatures d'un clip : sa date de création (pas de 100 ns), qui ne change pas quand on le renomme.
@@ -73,8 +79,11 @@ fn make_thumb_now(cfg: &Config, clip: &Path) -> bool {
     for at in ["1", "0"] {
         let mut t = crate::capture::ffmpeg(cfg);
         t.creation_flags(crate::proc::hidden(crate::proc::Priority::Idle));
-        t.args(["-loglevel", "quiet", "-threads", "1", "-ss", at, "-i"]).arg(clip).args(["-frames:v", "1", "-vf", "scale=320:-2", "-y"]).arg(&out);
+        // 640 px de large en JPEG q 3, réduit en lanczos : net sur la grande vignette de l'accueil et à 150 %.
+        // Avant : 320 px, qualité JPEG par défaut de ffmpeg (blocs visibles), agrandi à l'écran.
+        t.args(["-loglevel", "quiet", "-threads", "1", "-ss", at, "-i"]).arg(clip).args(["-frames:v", "1", "-vf", "scale=640:-2:flags=lanczos", "-q:v", "3", "-y"]).arg(&out);
         if crate::capture::run_now(t) && out.exists() {
+            let _ = std::fs::remove_file(dir().join(format!("{}.jpg", thumb_key(clip)))); // ancienne miniature 320 px
             return true;
         }
     }
@@ -110,7 +119,8 @@ fn dir() -> PathBuf {
 
 /// Miniature d'une clé (`thumb_key`) : seule règle de nommage, aussi utilisée par l'interface.
 pub fn thumb_of_key(key: &str) -> PathBuf {
-    dir().join(format!("{key}.jpg"))
+    // « -2 » : miniatures de 640 px (avant 320) ; les anciennes sont refaites une fois, en tâche de fond.
+    dir().join(format!("{key}-2.jpg"))
 }
 
 /// Miniature d'un clip (onglet Vidéos, barre).
@@ -120,7 +130,7 @@ pub fn thumb_path(clip: &Path) -> PathBuf {
 
 /// Fichier de la planche d'aperçus d'un clip.
 pub fn strip_path(clip: &Path) -> PathBuf {
-    dir().join(format!("{}~p.jpg", thumb_key(clip)))
+    dir().join(format!("{}~p2.jpg", thumb_key(clip)))
 }
 
 /// Miniature et planche d'un clip, à relever AVANT de le supprimer (la clé se lit sur le fichier).
@@ -128,11 +138,28 @@ pub fn images(clip: &Path) -> [PathBuf; 2] {
     [thumb_path(clip), strip_path(clip)]
 }
 
-/// Efface la miniature et la planche relevées par `images` (clip supprimé).
+/// Efface la miniature et la planche relevées par `images` (clip supprimé), et ses marque-pages.
 pub fn forget(images: &[PathBuf; 2]) {
     for f in images {
         let _ = std::fs::remove_file(f);
     }
+    if let Some(key) = images[0].file_stem().map(|s| s.to_string_lossy().trim_end_matches("-2").to_string()) {
+        let _ = std::fs::remove_file(dir().join(format!("{key}.marks")));
+    }
+}
+
+/// Marque-pages d'un clip (« clé.marks », une durée en secondes par ligne), à côté de sa miniature.
+fn marks_path(clip: &Path) -> PathBuf {
+    dir().join(format!("{}.marks", thumb_key(clip)))
+}
+
+pub fn write_marks(clip: &Path, secs: &[f64]) {
+    let _ = std::fs::create_dir_all(dir());
+    let _ = std::fs::write(marks_path(clip), secs.iter().map(|s| format!("{s:.2}\n")).collect::<String>());
+}
+
+pub fn read_marks(clip: &Path) -> Vec<f64> {
+    std::fs::read_to_string(marks_path(clip)).map(|t| t.lines().filter_map(|l| l.trim().parse().ok()).collect()).unwrap_or_default()
 }
 
 /// Miniature et planche d'avant la clé par date (nommées comme le fichier) : renommées une fois à la clé.
@@ -154,9 +181,103 @@ fn migrate_in(dir: &Path, clip: &Path) {
     }
 }
 
+/// Nom d'un clip : jeu, REC le cas échéant, date et heure (« VALORANT 06-12-2026 00h37 »,
+/// « VALORANT REC 06-12-2026 00h37 »). `t` : année, mois, jour, heure, minute.
+pub fn clip_name(game: &str, rec: bool, t: (u16, u16, u16, u16, u16)) -> String {
+    let (y, mo, d, h, mi) = t;
+    let game = if game.trim().is_empty() { "Clip" } else { game.trim() };
+    format!("{game}{} {d:02}-{mo:02}-{y:04} {h:02}h{mi:02}", if rec { " REC" } else { "" })
+}
+
+/// Un REC, d'après son nom (ancien « REC 2026-… » ou nouveau « Jeu REC 06-… »).
+pub fn is_rec(stem: &str) -> bool {
+    stem.starts_with("REC ") || stem.contains(" REC ")
+}
+
+/// Dossier « Clipper » choisi ou à créer : les dossiers de jeu vont dedans (comme le dossier NVIDIA).
+pub fn clipper_dir(dir: &Path) -> PathBuf {
+    if dir.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("clipper")) { dir.to_path_buf() } else { dir.join("Clipper") }
+}
+
+/// Dossier des clips qui n'est pas un dossier « Clipper » (« G:\ » choisi avant la 1.5) : les clips de Clipper
+/// qu'il contient (« Clip … », « REC … », à la racine ou dans un dossier de jeu) passent dans « G:\Clipper\… »,
+/// par simple renommage (même disque, rien n'est recopié ; les miniatures suivent, leur clé est la date de
+/// création). Les autres fichiers ne bougent pas. Renvoie le nouveau dossier, ou None s'il n'y a rien à faire.
+pub fn move_into_clipper_dir(out: &Path) -> Option<PathBuf> {
+    let new = clipper_dir(out);
+    if new == out {
+        return None;
+    }
+    let ours = |n: &str| {
+        let ext = Path::new(n).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        (n.starts_with("Clip ") || n.starts_with("REC ")) && ["mp4", "mkv", "mov"].contains(&ext.as_str())
+    };
+    let mut moved = 0;
+    let take = |from: &Path, to: &Path| {
+        let dest = to.join(from.file_name().unwrap_or_default());
+        usize::from(std::fs::create_dir_all(to).is_ok() && !dest.exists() && std::fs::rename(from, &dest).is_ok())
+    };
+    for e in std::fs::read_dir(out).into_iter().flatten().flatten() {
+        let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            if p == new {
+                continue;
+            }
+            // REC raté gardé en morceaux : tout le dossier.
+            if name.starts_with("REC ") && name.ends_with("(non assemblé)") {
+                let dest = new.join(&name);
+                if std::fs::create_dir_all(&new).is_ok() && !dest.exists() && std::fs::rename(&p, &dest).is_ok() {
+                    moved += 1;
+                }
+                continue;
+            }
+            let clips: Vec<PathBuf> = std::fs::read_dir(&p).into_iter().flatten().flatten().filter(|f| ours(&f.file_name().to_string_lossy())).map(|f| f.path()).collect();
+            for c in &clips {
+                moved += take(c, &new.join(&name));
+            }
+            if !clips.is_empty() {
+                let _ = std::fs::remove_dir(&p); // seulement s'il est vide
+            }
+        } else if ours(&name) {
+            moved += take(&p, &new);
+        }
+    }
+    if moved > 0 {
+        crate::log(&format!("dossier des clips : {moved} clip(s) ou dossier(s) rangés dans {}", new.display()));
+    }
+    Some(new)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_names_carry_the_game_and_the_date() {
+        assert_eq!(clip_name("VALORANT", false, (2026, 12, 6, 0, 37)), "VALORANT 06-12-2026 00h37");
+        assert_eq!(clip_name("The Last of Us Part I", true, (2026, 1, 2, 21, 5)), "The Last of Us Part I REC 02-01-2026 21h05");
+        assert_eq!(clip_name(" ", false, (2026, 1, 2, 3, 4)), "Clip 02-01-2026 03h04");
+        assert!(is_rec("VALORANT REC 02-01-2026 21h05") && is_rec("REC 2026-11-07 21-14-03") && !is_rec("VALORANT 02-01-2026 21h05"));
+    }
+
+    #[test]
+    fn old_clips_move_into_a_clipper_folder() {
+        let d = std::env::temp_dir().join(format!("clipper-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for (f, body) in [("VALORANT/Clip 1.mp4", "a"), ("VALORANT/notes.txt", "n"), ("Clip 0.mp4", "b"), ("Perso/vacances.mp4", "c"), ("REC 1 (non assemblé)/000000.ts", "t")] {
+            std::fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+            std::fs::write(d.join(f), body).unwrap();
+        }
+        assert_eq!(clipper_dir(&d.join("Clipper")), d.join("Clipper"));
+        let new = move_into_clipper_dir(&d).unwrap();
+        assert_eq!(new, d.join("Clipper"));
+        assert_eq!(std::fs::read_to_string(new.join("VALORANT/Clip 1.mp4")).unwrap(), "a");
+        assert!(new.join("Clip 0.mp4").exists() && new.join("REC 1 (non assemblé)/000000.ts").exists());
+        // Ce qui n'est pas un clip de Clipper reste où il était.
+        assert!(d.join("VALORANT/notes.txt").exists() && d.join("Perso/vacances.mp4").exists() && !new.join("Perso").exists());
+        assert_eq!(move_into_clipper_dir(&new), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn missing_clip_falls_back_to_its_file_name() {
