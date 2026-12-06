@@ -6,7 +6,7 @@
 #ifndef Bin
   #define Bin "..\target\release"
 #endif
-#define AppVersion "2.0.1"
+#define AppVersion "2.0.2"
 
 [Setup]
 AppId={{6B1E3F52-8C0A-4C1D-9E57-3A1C2F0B7D41}
