@@ -1290,7 +1290,7 @@ fn save(cfg: &Config, snap: &Snapshot, kind: &str, target: f64) -> Result<(PathB
         }
         verify(&cfg, &file, want);
         // Kills du clip (Valorant) : ~30 images clés réduites, priorité « inactive », traits rouges du lecteur.
-        if cfg.experimental_kills && crate::highlights::is_valorant(&file) {
+        if cfg.experimental_kills {
             crate::highlights::kills_of(&cfg, &file);
             crate::library::thumbs_ready();
         }

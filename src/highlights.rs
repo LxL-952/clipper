@@ -61,6 +61,10 @@ pub fn ring_score(px: &[u8]) -> f32 {
 /// Kills d'un clip, en secondes depuis son début. Deux images clés de suite avec le bandeau = un seul kill
 /// (il reste ~3 s) ; le kill est placé une seconde avant la première.
 pub fn kills(cfg: &Config, clip: &Path) -> Vec<f64> {
+    // Valorant : le bandeau de kill sur l'image (précis). Les autres jeux : les pics du son.
+    if !is_valorant(clip) {
+        return loud_moments(cfg, clip);
+    }
     // Instant de chaque image clé (lecture des paquets : rien n'est décodé), et début du fichier.
     let probe = std::process::Command::new(crate::capture::ffprobe(cfg))
         .creation_flags(crate::proc::hidden(crate::proc::Priority::Idle))
@@ -101,6 +105,67 @@ pub fn kills(cfg: &Config, clip: &Path) -> Vec<f64> {
     found
 }
 
+
+/// Tous les autres jeux : moments forts au son, sans réglage par jeu. Un kill, un but, une explosion ou un cri
+/// au micro sont des pics : fenêtres de 0,25 s nettement plus fortes que le niveau habituel du clip (médiane),
+/// les plus fortes d'abord, espacées d'au moins 6 s, 6 au plus. Approximatif, mais valable pour tous les jeux.
+fn loud_moments(cfg: &Config, clip: &Path) -> Vec<f64> {
+    const RATE: usize = 4000;
+    const WIN: usize = RATE / 4;
+    let tracks = crate::capture::playable(&crate::capture::probe(cfg, clip)).1;
+    if tracks == 0 {
+        return vec![];
+    }
+    let ins: String = (0..tracks).map(|i| format!("[0:a:{i}]")).collect();
+    let out = crate::capture::ffmpeg(cfg)
+        .creation_flags(crate::proc::hidden(crate::proc::Priority::Idle))
+        .args(["-v", "error", "-i"])
+        .arg(clip)
+        .args(["-filter_complex", &format!("{ins}amix=inputs={tracks}:normalize=0,aresample={RATE}[a]"), "-map", "[a]", "-ac", "1", "-f", "s16le", "-"])
+        .stdout(std::process::Stdio::piped())
+        .output();
+    let Ok(out) = out else { return vec![] };
+    let db: Vec<f32> = out
+        .stdout
+        .chunks_exact(WIN * 2)
+        .map(|w| {
+            let e = w.chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])).powi(2)).sum::<f32>() / WIN as f32;
+            10.0 * (e.max(1.0) / 32768f32.powi(2)).log10()
+        })
+        .collect();
+    let found = peaks(&db, 0.25);
+    crate::log(&format!("moments forts (son) : {} dans {}", found.len(), clip.display()));
+    found
+}
+
+/// Débuts des pics (en secondes, `step` s par valeur) : 9 dB au-dessus de la médiane et au-dessus de -28 dB.
+fn peaks(db: &[f32], step: f64) -> Vec<f64> {
+    let mut sorted = db.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let Some(&median) = sorted.get(sorted.len() / 2) else { return vec![] };
+    let hot = |d: f32| d > median + 9.0 && d > -28.0;
+    // (début, crête) de chaque suite de fenêtres fortes.
+    let mut runs: Vec<(f64, f32)> = vec![];
+    for (i, &d) in db.iter().enumerate() {
+        if !hot(d) {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(r) if i > 0 && hot(db[i - 1]) => r.1 = r.1.max(d),
+            _ => runs.push((i as f64 * step, d)),
+        }
+    }
+    runs.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut kept: Vec<f64> = vec![];
+    for (t, _) in runs {
+        if kept.len() < 6 && kept.iter().all(|k| (k - t).abs() >= 6.0) {
+            kept.push(t);
+        }
+    }
+    kept.sort_by(f64::total_cmp);
+    kept
+}
+
 /// Kills du clip : relus s'ils ont déjà été cherchés, sinon cherchés et gardés.
 pub fn kills_of(cfg: &Config, clip: &Path) -> Vec<f64> {
     match crate::library::read_times(clip, crate::library::KILLS) {
@@ -128,13 +193,10 @@ fn spans(kills: &[f64], secs: f64) -> Vec<(f64, f64)> {
 
 /// Version courte du clip, à côté de lui (« … (moments forts).mp4 ») : seulement les kills.
 pub fn export(cfg: &Config, clip: &Path) -> Result<PathBuf, String> {
-    if !is_valorant(clip) {
-        return Err("Moments forts : pour l'instant, seulement les clips de Valorant.".into());
-    }
     let pr = crate::capture::probe(cfg, clip);
     let spans = spans(&kills_of(cfg, clip), pr.secs);
     if spans.is_empty() {
-        return Err("Aucun kill repéré dans ce clip.".into());
+        return Err("Aucun moment fort repéré dans ce clip.".into());
     }
     let tracks = crate::capture::playable(&pr).1;
     let sel = spans.iter().map(|(a, b)| format!("between(t,{a:.2},{b:.2})")).collect::<Vec<_>>().join("+");
@@ -189,6 +251,17 @@ mod tests {
     }
 
     #[test]
+    fn loud_bursts_are_moments_quiet_noise_is_not() {
+        // Fond à -40 dB, deux pics à -15 dB (à 5 s et 20 s), un troisième trop proche du premier.
+        let mut db = vec![-40.0f32; 120];
+        for i in [20, 21, 22, 26, 80] {
+            db[i] = -15.0;
+        }
+        assert_eq!(peaks(&db, 0.25), vec![5.0, 20.0]);
+        assert!(peaks(&[-40.0; 50], 0.25).is_empty());
+    }
+
+    #[test]
     fn close_kills_share_one_passage() {
         assert_eq!(spans(&[10.0, 13.0, 40.0], 60.0), vec![(6.0, 15.0), (36.0, 42.0)]);
         assert_eq!(spans(&[1.0, 59.5], 60.0), vec![(0.0, 3.0), (55.5, 60.0)]);
@@ -209,6 +282,7 @@ mod tests {
         let mut cfg = Config::default();
         assert!(crate::capture::locate_ffmpeg(&cfg), "ffmpeg introuvable");
         println!("{:?}", kills(&cfg, Path::new(&clip)));
+        println!("son : {:?}", loud_moments(&cfg, Path::new(&clip)));
         if std::env::var("CLIPPER_EXPORT").is_ok() {
             cfg.encoder = "h264_nvenc".into();
             let t = std::time::Instant::now();

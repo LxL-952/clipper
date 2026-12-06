@@ -259,7 +259,7 @@ impl Front {
     }
 
     /// Confirmation de suppression d'une vidéo (`n` = 1) ou de plusieurs. Renvoie le y sous le cadre.
-    fn del_confirm(&mut self, ui: &mut Ui, x: f32, y: f32, w: f32, n: usize) -> f32 {
+    pub(crate) fn del_confirm(&mut self, ui: &mut Ui, x: f32, y: f32, w: f32, n: usize) -> f32 {
         let perm = self.cfg.delete_permanent;
         let (qt, ht, bt) = match (perm, n > 1) {
             (true, false) => ("Supprimer définitivement cette vidéo ?".to_string(), "Elle ne passera pas par la Corbeille : impossible de la récupérer.", "Supprimer"),
@@ -409,7 +409,7 @@ impl Front {
                 }
                 self.tooltip(ui, id("vVert"), qv, "Version TikTok / Shorts (1080x1920), à côté du clip");
                 // Expérimental (Réglages > Expérimental), clips de Valorant : seulement les kills.
-                if self.cfg.experimental_kills && crate::highlights::is_valorant(&path) {
+                if self.cfg.experimental_kills {
                     let exps: [(&str, &str, &'static str, VideoAct, &str); 3] = [
                         ("vVKills", "Vertical kills (exp.)", "screen", VideoAct::VerticalKills, "Expérimental : seulement les kills, en 1080x1920 (TikTok, Shorts), à côté du clip"),
                         ("vHigh", "Moments forts (exp.)", "b-clip", VideoAct::Highlights, "Expérimental : version courte avec seulement les kills, à côté du clip"),

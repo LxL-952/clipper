@@ -21,12 +21,13 @@ fn last_words(s: u32) -> String {
 }
 
 /// Entrées du dock : onglet, libellé, icône, sous-onglets (pilules en haut de l'onglet).
-const NAV: [(Tab, &str, &str, &[(Tab, &str)]); 5] = [
+const NAV: [(Tab, &str, &str, &[(Tab, &str)]); 6] = [
     (Tab::Home, "Accueil", "home", &[]),
     (Tab::Videos, "Vidéos", "video", &[]),
-    (Tab::Clip, "Réglages", "sliders", &[(Tab::Clip, "Capture"), (Tab::Audio, "Son"), (Tab::Advanced, "Raccourcis et système"), (Tab::Experimental, "Expérimental")]),
+    (Tab::Clip, "Réglages", "sliders", &[(Tab::Clip, "Capture"), (Tab::Audio, "Son"), (Tab::Advanced, "Raccourcis et système")]),
     (Tab::Stats, "FPS", "perf", &[]),
     (Tab::Tools, "Outils", "tools", &[(Tab::Tools, "Nettoyage"), (Tab::Drivers, "Pilotes")]),
+    (Tab::Experimental, "Expérimental", "flask", &[]),
 ];
 
 fn group(t: Tab) -> Option<usize> {
@@ -160,8 +161,9 @@ impl Front {
 
     /// Dock de navigation, centré en bas de la fenêtre.
     pub fn dock(&mut self, ui: &mut Ui, w: f32, h: f32) {
-        let (cw, ch, pad, sep) = (76.0, 44.0, 5.0, 11.0);
-        let dw = 5.0 * cw + sep + 2.0 * pad;
+        let (cw, ch, pad, sep) = (80.0, 44.0, 5.0, 11.0);
+        // Filets : avant Réglages, et avant Expérimental (à part, à l'essai).
+        let dw = NAV.len() as f32 * cw + 2.0 * sep + 2.0 * pad;
         let q = r(((w - dw) / 2.0).round(), h - 8.0 - ch - 2.0 * pad, dw, ch + 2.0 * pad);
         ui.c.shadow(q, 16.0, 6.0, 16.0, pal::BLACK.a(0.45));
         ui.c.rrect(q, 16.0, pal::PANEL);
@@ -170,7 +172,7 @@ impl Front {
         let mut cx = q.x + pad;
         let mut pick = None;
         for (i, (tab, label, icon, _)) in NAV.iter().enumerate() {
-            if i == 2 {
+            if i == 2 || i == 5 {
                 ui.c.rect(r(cx + 5.0, q.y + 14.0, 1.0, q.h - 28.0), pal::LINE);
                 cx += sep;
             }
@@ -294,8 +296,13 @@ impl Front {
         let side_w = 340.0;
         let hero = r(x, y, w - side_w - gap, top_h);
         let mut pick = None;
+        // Clip lu jusqu'au bout : retour à l'aperçu de base (avant : la dernière image restait figée).
+        let t = &self.player.t;
+        if self.home_play && !t.playing && t.dur > 0.0 && self.player.pos() >= t.dur - 0.1 {
+            self.home_play = false;
+        }
         // Un clip choisi ici se lit à la place du grand aperçu, sans quitter l'accueil.
-        let playing = if self.home_play { self.v_sel.clone().filter(|p| list.iter().any(|v| &v.0 == p)) } else { None };
+        let playing =if self.home_play { self.v_sel.clone().filter(|p| list.iter().any(|v| &v.0 == p)) } else { None };
         match list.first() {
             _ if playing.is_some() => {
                 self.player_view(ui, hero, 16.0);
@@ -306,6 +313,13 @@ impl Front {
                     self.home_play = false;
                 }
                 self.tooltip(ui, id("home-stop"), xq, "Revenir à l'aperçu");
+            }
+            // Suppression demandée ici : la même confirmation que dans Mes vidéos, sur l'image du clip.
+            Some((path, stem, ..)) if self.del_box && self.v_sel.as_ref() == Some(path) => {
+                self.tile(ui, hero, stem, 16.0, pal::BODY);
+                scrim(ui, hero, 0.3, 16.0);
+                let w = (hero.w - 40.0).min(440.0);
+                self.del_confirm(ui, hero.x + 20.0, hero.bottom() - 20.0 - 150.0, w, 1);
             }
             Some((path, stem, name, rec, secs, date, size)) => {
                 let hot = ui.hot(hero);
@@ -326,7 +340,8 @@ impl Front {
                 ui.c.text_cut(hero.x + 20.0, by - 36.0, 18.0, hero.w - 40.0, &bytes(*size), F::s(12.5, 400), pal::TEXT2);
                 let mut bx = hero.x + 20.0;
                 let mut act = None;
-                for (i, (label, icon, st)) in [("Lire", Some("play"), Btn::P), ("Pour Discord", Some("dl"), Btn::N), ("Vertical", None, Btn::N)].into_iter().enumerate() {
+                let acts = [("Lire", Some("play"), Btn::P), ("Pour Discord", Some("dl"), Btn::N), ("Vertical", Some("screen"), Btn::N), ("Supprimer", Some("trash"), Btn::N)];
+                for (i, (label, icon, st)) in acts.into_iter().enumerate() {
                     let bw = Ui::btn_w(label, icon.is_some(), st) + 4.0;
                     if ui.btn(idn("hero", i), r(bx, by, bw, 34.0), label, icon, st) {
                         act = Some(i);
@@ -337,7 +352,13 @@ impl Front {
                 match act {
                     Some(0) => pick = Some(p),
                     Some(1) => self.send(Cmd::Video(VideoAct::Discord(10_000_000), p)),
-                    Some(_) => self.send(Cmd::Video(VideoAct::Vertical(true), p)),
+                    Some(2) => self.send(Cmd::Video(VideoAct::Vertical(true), p)),
+                    Some(_) => {
+                        // Ce clip seul (pas une sélection de Mes vidéos), puis confirmation selon les réglages.
+                        (self.v_sel, self.home_play) = (Some(p), false);
+                        self.v_multi.clear();
+                        self.ask_delete();
+                    }
                     None => {
                         if ui.click(id("hero-img"), r(hero.x, hero.y, hero.w, by - 74.0 - hero.y)) {
                             pick = Some(p);
@@ -477,11 +498,49 @@ impl Front {
         y += ui.hint(x, y, w, "Elles peuvent se tromper, changer ou disparaître. Désactivées par défaut : rien ne change tant que vous ne les activez pas.");
         y += 18.0;
         let on = self.cfg.experimental_kills;
-        let hint = "Après chaque clip de Valorant, Clipper cherche le bandeau de kill sur l'image enregistrée : jamais dans le jeu, aucun risque avec Vanguard. Le lecteur montre un trait rouge à chaque kill, et trois boutons apparaissent dans Mes vidéos : « Moments forts » (une version courte avec seulement les kills, à côté du clip), « Discord kills » (les kills sous 10 Mo, prêts à coller) et « Vertical kills » (les kills en 1080x1920). « Pour Discord » et « Vertical » restent inchangés : tout le clip.";
-        let (hit, _) = self.sw_row(ui, id("experimental_kills"), x, y, w, "Repérer les kills (Valorant)", hint, on, false);
+        let hint = "Après chaque clip, Clipper cherche ses moments forts, toujours sur la vidéo enregistrée : jamais dans le jeu, aucun risque avec les anti-triches. **Valorant** : le bandeau de kill sur l'image (précis). **Tous les autres jeux** (CS2, Fortnite, Rocket League, Apex, LoL…) : les pics du son du jeu et de ta voix, tirs, explosions, buts, cris (approximatif). Le lecteur montre un trait rouge à chaque moment, et trois boutons apparaissent dans Mes vidéos : « Moments forts », « Discord kills » (sous 10 Mo, prêts à coller) et « Vertical kills » (1080x1920). « Pour Discord » et « Vertical » restent inchangés : tout le clip.";
+        let (hit, hh) = self.sw_row(ui, id("experimental_kills"), x, y, w, "Repérer les moments forts", hint, on, false);
         if hit {
             self.set("experimental_kills", serde_json::json!(!on));
             self.marks = None; // traits rouges affichés ou retirés tout de suite
+        }
+        if !on {
+            return;
+        }
+        // Les trois exports expérimentaux, ici aussi, sur le dernier clip de Valorant.
+        if self.vids.is_none() && !self.home_asked {
+            self.home_asked = true;
+            self.send(Cmd::Videos);
+        }
+        y += hh + 22.0;
+        let last = self.vids.as_ref().and_then(|l| l.first()).map(|v| (v.path.clone(), v.name.clone()));
+        let Some((path, name)) = last else {
+            ui.hint(x, y, w, "Aucun clip pour l'instant : les exports apparaîtront ici après le premier.");
+            return;
+        };
+        ui.c.text(x, y, 22.0, "Sur ton dernier clip", F::s(14.0, 700), pal::TEXT);
+        ui.c.text_cut(x, y + 22.0, 18.0, w, &name, F::s(12.5, 400), pal::TEXT3);
+        y += 50.0;
+        let cards: [(&str, &str, &'static str, VideoAct); 3] = [
+            ("Moments forts", "Version courte : seulement les kills, 4 s avant et 2 s après chacun, à côté du clip.", "b-clip", VideoAct::Highlights),
+            ("Discord kills", "Seulement les kills, sous 10 Mo, copiés : Ctrl+V dans Discord.", "dl", VideoAct::DiscordKills),
+            ("Vertical kills", "Seulement les kills, en 1080x1920 pour TikTok et Shorts, à côté du clip.", "screen", VideoAct::VerticalKills),
+        ];
+        let gap = 12.0;
+        let cw = ((w - 2.0 * gap) / 3.0).floor();
+        for (i, (title, text, icon, act)) in cards.into_iter().enumerate() {
+            let q = r(x + i as f32 * (cw + gap), y, cw, 150.0);
+            ui.c.rrect(q, 14.0, pal::PANEL);
+            ui.c.border(q, 14.0, 1.0, pal::LINE);
+            ui.c.icon(icon, q.x + 16.0, q.y + 16.0, 18.0, pal::SIGNAL);
+            ui.c.text(q.x + 42.0, q.y + 12.0, 26.0, title, F::s(14.0, 700), pal::TEXT);
+            let sp = md(text, F::s(12.0, 400), pal::TEXT3, 600, pal::TEXT);
+            ui.c.para(q.x + 16.0, q.y + 44.0, q.w - 32.0, 17.0, &sp, true);
+            let label = format!("{title} (exp.)");
+            let bw = Ui::btn_w(&label, false, Btn::N).min(q.w - 32.0);
+            if ui.btn(idn("exp-act", i), r(q.x + 16.0, q.bottom() - 16.0 - 32.0, bw, 32.0), &label, None, Btn::N) {
+                self.send(Cmd::Video(act, path.clone()));
+            }
         }
     }
 }

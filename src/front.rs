@@ -479,7 +479,7 @@ impl Front {
             // Kills : seulement avec l'option expérimentale (Réglages > Expérimental).
             let exp = self.cfg.experimental_kills;
             let kills = if exp { crate::library::read_times(&p, crate::library::KILLS) } else { Some(vec![]) };
-            if kills.is_none() && crate::highlights::is_valorant(&p) && self.kills_asked.insert(p.clone()) {
+            if kills.is_none() && self.kills_asked.insert(p.clone()) {
                 self.send(Cmd::Video(VideoAct::Kills, p.clone()));
             }
             self.marks = Some((p.clone(), crate::library::read_times(&p, crate::library::MARKS).unwrap_or_default(), kills.unwrap_or_default()));
@@ -996,7 +996,7 @@ impl Front {
                 ("delete", "trash", "Supprimer", true),
             ];
             // Option expérimentale activée, clip de Valorant : les deux exports « kills », signalés comme tels.
-            if self.cfg.experimental_kills && crate::highlights::is_valorant(&path) {
+            if self.cfg.experimental_kills {
                 items.insert(7, ("high", "b-clip", "Expérimental : moments forts", false));
                 items.insert(8, ("dkills", "dl", "Expérimental : Discord kills", false));
                 items.insert(9, ("vkills", "screen", "Expérimental : vertical kills", false));
