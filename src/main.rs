@@ -17,6 +17,7 @@ mod front_c;
 mod front_home;
 mod gameicon;
 mod discord;
+mod highlights;
 mod gfx;
 mod gpus;
 mod keepalive;
@@ -1184,6 +1185,22 @@ impl App {
                 return self.bg(move |_| match discord::export(&c, &p, max) {
                     Ok((_, size)) => ev::Event::Toast { kind: Toast::Ok, text: format!("Prêt pour Discord ({}), copié. Colle-le dans Discord avec **Ctrl+V**.", front::bytes(size)), path: None },
                     Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
+                });
+            }
+            VideoAct::Highlights => {
+                self.push(&ev::Event::Toast { kind: Toast::Ok, text: "Recherche des kills et montage des moments forts…".into(), path: None });
+                let (c, p) = (self.cfg.clone(), path.to_path_buf());
+                return self.bg(move |_| match highlights::export(&c, &p) {
+                    Ok(out) => ev::Event::Toast { kind: Toast::Clip, text: "Moments forts prêts : seulement les kills, à côté du clip.".into(), path: Some(out) },
+                    Err(e) => ev::Event::Toast { kind: Toast::Error, text: e, path: None },
+                });
+            }
+            VideoAct::Kills => {
+                // Clip ouvert dans le lecteur, kills jamais cherchés : en fond, puis la fenêtre relit ses traits.
+                let (c, p) = (self.cfg.clone(), path.to_path_buf());
+                return self.bg(move |_| {
+                    highlights::kills_of(&c, &p);
+                    ev::Event::ThumbsReady
                 });
             }
             VideoAct::Vertical(fill) => {

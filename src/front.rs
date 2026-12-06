@@ -161,7 +161,9 @@ pub struct Front {
     /// Dernier jeu clippé et son icône à la taille d'affichage (taille en pixels, relu après chaque clip).
     pub game: Option<(u32, Option<(String, Option<tiny_skia::Pixmap>)>)>,
     /// Marque-pages de la vidéo affichée, lus une fois par vidéo.
-    pub marks: Option<(PathBuf, Vec<f64>)>,
+    pub marks: Option<(PathBuf, Vec<f64>, Vec<f64>)>,
+    /// Clips dont les kills ont déjà été demandés (une seule recherche par clip et par lancement).
+    pub kills_asked: std::collections::HashSet<PathBuf>,
     pub v_sel: Option<PathBuf>,
     /// Vidéos cochées (Ctrl+clic, Maj+clic, case, Ctrl+A) : supprimées d'un coup.
     pub v_multi: std::collections::HashSet<PathBuf>,
@@ -359,6 +361,7 @@ impl Front {
             home_asked: false,
             game: None,
             marks: None,
+            kills_asked: Default::default(),
             v_sel: None,
             v_multi: Default::default(),
             v_pending: None,
@@ -457,13 +460,18 @@ impl Front {
         self.toasts.push(Toast { kind: kind.into(), text: text.into(), path, t0: Instant::now(), out: None });
     }
 
-    /// Marque-pages de la vidéo affichée (en secondes depuis son début).
-    pub fn marks_of_current(&mut self) -> Vec<f64> {
-        let Some(p) = self.cur().map(|v| v.path.clone()) else { return vec![] };
-        if self.marks.as_ref().is_none_or(|(q, _)| *q != p) {
-            self.marks = Some((p.clone(), crate::library::read_marks(&p)));
+    /// Marque-pages et kills de la vidéo affichée (en secondes depuis son début). Kills jamais cherchés
+    /// (clip Valorant d'avant) : demandés une fois en fond, les traits arrivent quand c'est fait.
+    pub fn marks_of_current(&mut self) -> (Vec<f64>, Vec<f64>) {
+        let Some(p) = self.cur().map(|v| v.path.clone()) else { return (vec![], vec![]) };
+        if self.marks.as_ref().is_none_or(|(q, ..)| *q != p) {
+            let kills = crate::library::read_times(&p, crate::library::KILLS);
+            if kills.is_none() && crate::highlights::is_valorant(&p) && self.kills_asked.insert(p.clone()) {
+                self.send(Cmd::Video(VideoAct::Kills, p.clone()));
+            }
+            self.marks = Some((p.clone(), crate::library::read_times(&p, crate::library::MARKS).unwrap_or_default(), kills.unwrap_or_default()));
         }
-        self.marks.as_ref().map(|(_, m)| m.clone()).unwrap_or_default()
+        self.marks.as_ref().map(|(_, m, k)| (m.clone(), k.clone())).unwrap_or_default()
     }
 
     pub fn cur(&self) -> Option<&Vid> {
@@ -558,6 +566,7 @@ impl Front {
                 // Miniatures manquantes refaites en tâche de fond : relues tout de suite.
                 self.thumbs.retain(|_, t| t.is_some());
                 self.thumb_miss.clear();
+                self.marks = None; // kills trouvés entre-temps : relus
             }
             Event::Videos(items) => {
                 let vids: Vec<Vid> = items
@@ -580,6 +589,7 @@ impl Front {
                 // Liste relue (nouveau clip, onglet rouvert) : les miniatures absentes sont réessayées.
                 self.thumbs.retain(|_, t| t.is_some());
                 self.thumb_miss.clear();
+                self.marks = None; // kills trouvés entre-temps : relus
                 let had = self.v_sel.clone();
                 // Vidéos cochées disparues (supprimées, renommées) : retirées de la sélection.
                 self.v_multi.retain(|p| vids.iter().any(|v| &v.path == p));
@@ -959,7 +969,7 @@ impl Front {
         }
         // menu du clic droit sur un clip
         if let Some((path, (mx, my))) = self.ctx.clone() {
-            let items: [(&str, &'static str, &str, bool); 9] = [
+            let items: [(&str, &'static str, &str, bool); 10] = [
                 ("play", "clip", "Lire ici", false),
                 ("open", "arrow", "Ouvrir avec le lecteur", false),
                 ("open_folder", "folder", "Ouvrir le dossier", false),
@@ -967,6 +977,7 @@ impl Front {
                 ("discord50", "dl", "Pour Discord Nitro (50 Mo)", false),
                 ("vfill", "screen", "Vertical, image entière", false),
                 ("vcrop", "screen", "Vertical, recadré au centre", false),
+                ("high", "b-clip", "Moments forts (kills)", false),
                 ("rename", "pen", "Renommer", false),
                 ("delete", "trash", "Supprimer", true),
             ];
@@ -1007,6 +1018,7 @@ impl Front {
                     "discord50" => self.send(Cmd::Video(VideoAct::Discord(50_000_000), path)),
                     "vfill" => self.send(Cmd::Video(VideoAct::Vertical(true), path)),
                     "vcrop" => self.send(Cmd::Video(VideoAct::Vertical(false), path)),
+                    "high" => self.send(Cmd::Video(VideoAct::Highlights, path)),
                     "play" => {
                         self.pick(Some(path));
                         self.player.toggle();

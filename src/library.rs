@@ -144,22 +144,25 @@ pub fn forget(images: &[PathBuf; 2]) {
         let _ = std::fs::remove_file(f);
     }
     if let Some(key) = images[0].file_stem().map(|s| s.to_string_lossy().trim_end_matches("-2").to_string()) {
-        let _ = std::fs::remove_file(dir().join(format!("{key}.marks")));
+        for kind in [MARKS, KILLS] {
+            let _ = std::fs::remove_file(dir().join(format!("{key}.{kind}")));
+        }
     }
 }
 
-/// Marque-pages d'un clip (« clé.marks », une durée en secondes par ligne), à côté de sa miniature.
-fn marks_path(clip: &Path) -> PathBuf {
-    dir().join(format!("{}.marks", thumb_key(clip)))
-}
+/// Instants d'un clip à côté de sa miniature (« clé.marks », « clé.kills »), une durée en secondes par ligne :
+/// marque-pages posés au raccourci, kills trouvés par highlights.rs.
+pub const MARKS: &str = "marks";
+pub const KILLS: &str = "kills";
 
-pub fn write_marks(clip: &Path, secs: &[f64]) {
+pub fn write_times(clip: &Path, kind: &str, secs: &[f64]) {
     let _ = std::fs::create_dir_all(dir());
-    let _ = std::fs::write(marks_path(clip), secs.iter().map(|s| format!("{s:.2}\n")).collect::<String>());
+    let _ = std::fs::write(dir().join(format!("{}.{kind}", thumb_key(clip))), secs.iter().map(|s| format!("{s:.2}\n")).collect::<String>());
 }
 
-pub fn read_marks(clip: &Path) -> Vec<f64> {
-    std::fs::read_to_string(marks_path(clip)).map(|t| t.lines().filter_map(|l| l.trim().parse().ok()).collect()).unwrap_or_default()
+/// None : fichier absent (pour les kills : pas encore cherchés).
+pub fn read_times(clip: &Path, kind: &str) -> Option<Vec<f64>> {
+    std::fs::read_to_string(dir().join(format!("{}.{kind}", thumb_key(clip)))).ok().map(|t| t.lines().filter_map(|l| l.trim().parse().ok()).collect())
 }
 
 /// Miniature et planche d'avant la clé par date (nommées comme le fichier) : renommées une fois à la clé.

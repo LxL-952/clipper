@@ -1275,7 +1275,7 @@ fn save(cfg: &Config, snap: &Snapshot, kind: &str, target: f64) -> Result<(PathB
     // Marque-pages posés pendant ce que montre le clip : rangés avec lui, en secondes depuis son début.
     let marks = marks_in(&MARKS.lock().unwrap(), snap.at, want);
     if !marks.is_empty() {
-        crate::library::write_marks(&out, &marks);
+        crate::library::write_times(&out, crate::library::MARKS, &marks);
     }
     let (cfg, file) = (cfg.clone(), out.clone());
     // Après l'annonce du clip, à priorité « inactive ». Avant, la miniature était faite avant d'annoncer le
@@ -1289,6 +1289,11 @@ fn save(cfg: &Config, snap: &Snapshot, kind: &str, target: f64) -> Result<(PathB
             crate::library::thumbs_ready();
         }
         verify(&cfg, &file, want);
+        // Kills du clip (Valorant) : ~30 images clés réduites, priorité « inactive », traits rouges du lecteur.
+        if crate::highlights::is_valorant(&file) {
+            crate::highlights::kills_of(&cfg, &file);
+            crate::library::thumbs_ready();
+        }
         while crate::foreground::fullscreen_foreground() {
             std::thread::sleep(Duration::from_secs(5));
         }
