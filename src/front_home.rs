@@ -319,7 +319,8 @@ impl Front {
         // ---------- pilote à jour, en haut à droite sous les pilules ----------
         let mut y = TOP_H;
         let mut right = w - EDGE;
-        if let Some(v) = (self.drv.status == "update").then(|| self.drv.latest.clone()) {
+        let mut drv_q = None;
+        if let Some(v) = (self.drv.status == "update" && playing.is_none()).then(|| self.drv.latest.clone()) {
             let t = format!("Pilote {v} disponible");
             let q = r(right - (26.0 + text_w(&t, F::s(12.5, 600)) + 34.0), y, 26.0 + text_w(&t, F::s(12.5, 600)) + 34.0, 34.0);
             let hot = ui.hot(q);
@@ -330,9 +331,8 @@ impl Front {
             ui.led(q.x + 15.0, q.cy(), 7.0, pal::WARN);
             ui.c.text(q.x + 26.0, q.y, q.h, &t, F::s(12.5, 600), pal::TEXT);
             ui.c.icon("chev", q.right() - 26.0, q.y + 10.0, 14.0, pal::TEXT3);
-            if ui.click(id("home-drv"), q) {
-                self.select_tab(Tab::Drivers);
-            }
+            // Clic traité avec les boutons de la bande admin, après la zone de clic de l'image.
+            drv_q = Some(q);
             right = q.x - 10.0;
         }
 
@@ -364,7 +364,7 @@ impl Front {
 
         // ---------- lecture dans l'accueil : le lecteur sous les pilules ----------
         if playing.is_some() {
-            self.home_admin(ui, admin);
+            self.home_admin(ui, admin, drv_q);
             let q = r(EDGE, y, w - 2.0 * EDGE, h - y - EDGE);
             self.player_view(ui, q, 16.0);
             let xq = r(q.right() - 12.0 - 32.0, q.y + 12.0, 32.0, 32.0);
@@ -392,7 +392,7 @@ impl Front {
             let q = r(((w - cw) / 2.0).round(), (y + (h - y - th - 56.0) / 2.0).round(), cw, th + 56.0);
             glass(ui, q, 16.0);
             ui.c.para(q.x + 28.0, q.y + 28.0, cw - 56.0, 22.0, &sp, true);
-            self.home_admin(ui, admin);
+            self.home_admin(ui, admin, drv_q);
             return;
         };
 
@@ -432,7 +432,7 @@ impl Front {
         if !self.del_box && ui.click(id("hero-img"), r(0.0, y, w, top_of_bottom - 10.0 - y)) {
             pick = Some(path.clone());
         }
-        self.home_admin(ui, admin);
+        self.home_admin(ui, admin, drv_q);
 
         // ---------- carte du dernier clip, ou la confirmation de suppression à sa place ----------
         if self.del_box && self.v_sel.as_ref() == Some(&path) {
@@ -526,8 +526,14 @@ impl Front {
         }
     }
 
-    /// Boutons de la bande « pas en administrateur » (dessinés après la zone de clic de l'image).
-    fn home_admin(&mut self, ui: &mut Ui, admin: Option<(R, &str, bool, f32)>) {
+    /// Clics de la pilule « pilote disponible » et boutons de la bande « pas en administrateur » : traités
+    /// après la zone de clic de l'image, pour l'emporter sur elle.
+    fn home_admin(&mut self, ui: &mut Ui, admin: Option<(R, &str, bool, f32)>, drv: Option<R>) {
+        if let Some(q) = drv {
+            if ui.click(id("home-drv"), q) {
+                self.select_tab(Tab::Drivers);
+            }
+        }
         let Some((q, label, on, bw)) = admin else { return };
         let busy = self.admin_busy;
         let by = q.cy() - 15.0;

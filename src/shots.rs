@@ -165,6 +165,7 @@ fn every_tab() {
     shot(&mut f, "drivers", 1110, 690, 1.0, &none);
     f.tab = Tab::Home;
     shot(&mut f, "home-drv", 1050, 600, 1.0, &none);
+    shot(&mut f, "home-wide", 1600, 900, 1.0, &none);
     f.tab = Tab::Tools;
     f.on(&Event::Clean(vec![
         CleanScan { id: "temp".into(), name: "Fichiers temporaires".into(), bytes: 1_840_000_000, files: 4213, admin: false, default: true, warn: String::new() },
@@ -480,4 +481,27 @@ fn dock_click_changes_tab() {
         assert_eq!(f.tab, Tab::Videos, "depuis {from:?} en {w}x{h}");
         assert!(!f.home_play, "l'image de l'accueil a reçu le clic");
     }
+}
+
+/// Accueil : la pilule « pilote disponible » posée sur l'image ouvre Pilotes, et l'image dessous ne lance
+/// pas la lecture.
+#[test]
+fn home_driver_pill_opens_drivers() {
+    let mut f = Front::new(&demo(), Arc::new(|| {}));
+    f.admin_note_closed = true;
+    f.on(&Event::Videos(vec![Video { path: "C:/v/Clip 0.mp4".into(), name: "Clip 0.mp4".into(), thumb: "Clip 0".into(), rec: false, bytes: 1, secs: 60.0, date: 1_794_000_000, video: true, audio: 1 }]));
+    f.on(&Event::Driver { status: "update".into(), installed: "621.01".into(), latest: "626.14".into(), error: String::new() });
+    f.tab = Tab::Home;
+    let (w, h) = (1050u32, 600u32);
+    let mut c = Canvas::new(w, h, 1.0);
+    let mut st = UiState::default();
+    // Bout droit de la pilule, collée à la marge droite sous les pilules du haut.
+    let at = (w as f32 - crate::front_home::EDGE - 20.0, crate::front_home::TOP_H + 17.0);
+    for i in [Input { mouse: at, ..Default::default() }, Input { mouse: at, down: true, pressed: true, ..Default::default() }, Input { mouse: at, released: true, ..Default::default() }] {
+        let mut ui = Ui { c: &mut c, i: &i, s: &mut st, now: std::time::Instant::now() };
+        f.frame(&mut ui);
+        ui.end();
+    }
+    assert_eq!(f.tab, Tab::Drivers);
+    assert!(!f.home_play, "l'image de l'accueil a reçu le clic");
 }
