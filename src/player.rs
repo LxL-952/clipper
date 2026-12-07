@@ -563,6 +563,29 @@ impl Player {
         self.kids.push(child);
     }
 
+    /// Image à 1 s de `file`, décodée à `w` x `h` pixels (BGRA), recadrée pour remplir : fond de l'accueil, net
+    /// à toutes les tailles (la miniature de 640 px, agrandie en plein écran, était floue). Prête : fenêtre réveillée.
+    pub fn poster(&self, file: &Path, (w, h): (u32, u32)) -> Arc<Mutex<Option<Vec<u8>>>> {
+        let out = Arc::new(Mutex::new(None));
+        let vf = format!("scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},format=bgra");
+        let mut a = head(1.0);
+        a.push(file.into());
+        a.extend(["-map", "0:v:0", "-an", "-sn", "-frames:v", "1", "-vf", vf.as_str(), "-f", "rawvideo", "-"].map(OsString::from));
+        if let Ok(mut child) = command(&self.ffmpeg, a).spawn() {
+            let (slot, wake) = (out.clone(), self.wake.clone());
+            std::thread::spawn(move || {
+                let mut buf = vec![0u8; (w * h * 4) as usize];
+                let ok = child.stdout.take().is_some_and(|mut o| o.read_exact(&mut buf).is_ok());
+                let _ = child.wait();
+                if ok {
+                    *slot.lock().unwrap() = Some(buf);
+                    wake();
+                }
+            });
+        }
+        out
+    }
+
     /// Dessine l'image en cours dans `dst`, avec l'opacité `alpha` (fondu d'arrivée). Faux : pas encore d'image.
     /// ffmpeg livre l'image à la taille du lecteur : elle est recopiée telle quelle (aucun filtrage).
     /// Taille différente (changement en cours, plein écran sur grand écran) : mise à l'échelle.

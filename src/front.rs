@@ -164,6 +164,8 @@ pub struct Front {
     pub marks: Option<(PathBuf, Vec<f64>)>,
     /// Un clip se lit dans le grand cadre de l'accueil (front_home.rs).
     pub home_play: bool,
+    /// Fond de l'accueil : (clip, taille en pixels, image décodée à cette taille quand elle arrive).
+    pub poster: Option<(PathBuf, (u32, u32), std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>)>,
     /// Icônes des jeux par (dossier, taille en pixels), pour les miniatures (gameicon.rs).
     pub game_icons: HashMap<(String, u32), Option<tiny_skia::Pixmap>>,
     pub v_sel: Option<PathBuf>,
@@ -364,6 +366,7 @@ impl Front {
             game: None,
             marks: None,
             home_play: false,
+            poster: None,
             game_icons: Default::default(),
             v_sel: None,
             v_multi: Default::default(),

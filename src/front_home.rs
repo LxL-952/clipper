@@ -79,7 +79,7 @@ impl Front {
     fn right_pill(&self, w: f32) -> R {
         let ((_, _, cw), rec) = self.top_btns();
         let inner = cw + rec.map_or(0.0, |(_, rw)| 6.0 + rw) + 13.0 + 3.0 * 34.0 + 2.0 * 2.0;
-        let pw = 4.0 + inner + 4.0;
+        let pw = 6.0 + inner + 6.0;
         r(w - EDGE - pw, PY, pw, PH)
     }
 
@@ -195,8 +195,9 @@ impl Front {
             // ---------- Clip, REC, fenêtre ----------
             glass(ui, right, PH / 2.0);
             let ((label, icon, cw), rec) = self.top_btns();
-            let (y, bh) = (right.y + 4.0, PH - 8.0);
-            let mut x = right.x + 4.0;
+            // 6 px tout autour : les boutons ne touchent plus le bord de la pilule.
+            let (y, bh) = (right.y + 5.0, PH - 10.0);
+            let mut x = right.x + 6.0;
             let q = r(x, y, cw, bh);
             if ui.btn(id("top-clip"), q, label, Some(icon), Btn::P) && free {
                 if self.cfg.clipping {
@@ -306,9 +307,25 @@ impl Front {
 
         // ---------- fond : le dernier clip bord à bord, sous un voile ----------
         ui.c.rect(full, pal::GROUND);
-        if let Some((_, stem, ..)) = list.first() {
-            let stem = stem.clone();
-            self.tile(ui, full, &stem, 0.0, pal::GROUND);
+        if let Some((path, stem, ..)) = list.first() {
+            let (path, stem) = (path.clone(), stem.clone());
+            // Image décodée à la taille de la fenêtre ; une seule à la fois (pas une par pas de redimensionnement).
+            let px = (((w * ui.c.s).round() as u32).max(16) & !1, ((h * ui.c.s).round() as u32).max(16) & !1);
+            let done = self.poster.as_ref().is_none_or(|p| p.2.lock().unwrap().is_some());
+            if self.poster.as_ref().is_none_or(|p| p.0 != path || (p.1 != px && done)) {
+                self.poster = Some((path.clone(), px, self.player.poster(&path, px)));
+            }
+            let drawn = self.poster.as_ref().is_some_and(|(_, size, img)| match img.lock().unwrap().as_ref() {
+                Some(data) => {
+                    // Taille changée, nouvelle image en route : l'ancienne, mise à l'échelle, en attendant.
+                    if *size == px { ui.c.blit(data, size.0, size.1, full.x, full.y) } else { ui.c.blit_scaled(data, size.0, size.1, full) }
+                    true
+                }
+                None => false,
+            });
+            if !drawn {
+                self.tile(ui, full, &stem, 0.0, pal::GROUND);
+            }
             ui.c.grad(r(0.0, 0.0, w, 140.0), 0.0, true, &[(0.0, Col(10, 9, 18, 200)), (1.0, Col(10, 9, 18, 0))]);
             scrim(ui, full, 0.35, 0.0);
             if playing.is_some() {
