@@ -144,23 +144,22 @@ pub fn forget(images: &[PathBuf; 2]) {
         let _ = std::fs::remove_file(f);
     }
     if let Some(key) = images[0].file_stem().map(|s| s.to_string_lossy().trim_end_matches("-2").to_string()) {
-        for kind in [MARKS, KILLS] {
+        // « kills » : fichiers laissés par la détection des versions 2.0.x.
+        for kind in [MARKS, "kills"] {
             let _ = std::fs::remove_file(dir().join(format!("{key}.{kind}")));
         }
     }
 }
 
-/// Instants d'un clip à côté de sa miniature (« clé.marks », « clé.kills »), une durée en secondes par ligne :
-/// marque-pages posés au raccourci, kills trouvés par highlights.rs.
+/// Marque-pages d'un clip à côté de sa miniature (« clé.marks »), une durée en secondes par ligne.
 pub const MARKS: &str = "marks";
-pub const KILLS: &str = "kills";
 
 pub fn write_times(clip: &Path, kind: &str, secs: &[f64]) {
     let _ = std::fs::create_dir_all(dir());
     let _ = std::fs::write(dir().join(format!("{}.{kind}", thumb_key(clip))), secs.iter().map(|s| format!("{s:.2}\n")).collect::<String>());
 }
 
-/// None : fichier absent (pour les kills : pas encore cherchés).
+/// None : fichier absent.
 pub fn read_times(clip: &Path, kind: &str) -> Option<Vec<f64>> {
     std::fs::read_to_string(dir().join(format!("{}.{kind}", thumb_key(clip)))).ok().map(|t| t.lines().filter_map(|l| l.trim().parse().ok()).collect())
 }

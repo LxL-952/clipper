@@ -124,12 +124,10 @@ impl Front {
             let tr = r(sk.x, sk.cy() - th / 2.0, sk.w, th);
             ui.c.rrect(tr, 2.0, pal::TEXT.a(0.14 * a));
             ui.c.rrect(r(tr.x, tr.y, tr.w * p, th), 2.0, pal::SIGNAL.a(a));
-            // Marque-pages du clip (raccourci « Marquer un moment fort ») : un trait clair par moment.
-            // Kills repérés (Valorant) : un trait rouge.
-            let (marks, kills) = self.marks_of_current();
-            for (m, col) in marks.iter().map(|m| (m, pal::WARN)).chain(kills.iter().map(|k| (k, pal::REC))) {
+            // Marque-pages du clip (raccourci « Marquer un moment fort ») : un trait jaune par moment.
+            for m in self.marks_of_current() {
                 let mx = tr.x + tr.w * (m / d).clamp(0.0, 1.0) as f32;
-                ui.c.rrect(r(mx - 1.5, sk.cy() - th / 2.0 - 4.0, 3.0, th + 8.0), 1.5, col.a(a));
+                ui.c.rrect(r(mx - 1.5, sk.cy() - th / 2.0 - 4.0, 3.0, th + 8.0), 1.5, pal::WARN.a(a));
             }
             if hot {
                 ui.c.circle(tr.x + tr.w * p, sk.cy(), 9.0, pal::SIGNAL.a(0.25 * a));
@@ -408,21 +406,6 @@ impl Front {
                     self.send(Cmd::Video(VideoAct::Vertical(true), path.clone()));
                 }
                 self.tooltip(ui, id("vVert"), qv, "Version TikTok / Shorts (1080x1920), à côté du clip");
-                // Expérimental (Réglages > Expérimental), clips de Valorant : seulement les kills.
-                if self.cfg.experimental_kills {
-                    let exps: [(&str, &str, &'static str, VideoAct, &str); 3] = [
-                        ("vVKills", "Vertical kills (exp.)", "screen", VideoAct::VerticalKills, "Expérimental : seulement les kills, en 1080x1920 (TikTok, Shorts), à côté du clip"),
-                        ("vHigh", "Moments forts (exp.)", "b-clip", VideoAct::Highlights, "Expérimental : version courte avec seulement les kills, à côté du clip"),
-                        ("vDKills", "Discord kills (exp.)", "dl", VideoAct::DiscordKills, "Expérimental : seulement les kills, sous 10 Mo, prêts à coller (Ctrl+V)"),
-                    ];
-                    for (key, label, icon, act, tip) in exps {
-                        let q = place(&mut bx, &mut by, Ui::btn_w(label, true, Btn::N));
-                        if ui.btn(id(key), q, label, Some(icon), Btn::N) {
-                            self.send(Cmd::Video(act, path.clone()));
-                        }
-                        self.tooltip(ui, id(key), q, tip);
-                    }
-                }
                 let q3 = place(&mut bx, &mut by, Ui::btn_w("Supprimer", true, Btn::G));
                 if ui.btn(id("vDel"), q3, "Supprimer", Some("trash"), Btn::G) {
                     self.ask_delete();

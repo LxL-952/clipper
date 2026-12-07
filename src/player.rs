@@ -630,7 +630,8 @@ fn still_args(file: &Path, t: f64, (w, h): (u32, u32)) -> Vec<OsString> {
 /// (nvlddmkm 153), suivies du plantage du jeu. Aussi plus rapide ici : 1re image 0,17 s contre ~0,9 s pour
 /// cuda et 2,2 s pour d3d11va ; ~150 images/s décodées en 1696x954 (~0,5 cœur en lecture).
 fn video_args(file: &Path, base: f64, (w, h): (u32, u32)) -> Vec<OsString> {
-    let vf = format!("fps={PLAY_FPS},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,{}", pad((w, h)));
+    // start_time=0 : la 1re image est celle du point visé, comme le 1er échantillon du son (voir audio_args).
+    let vf = format!("fps={PLAY_FPS}:start_time=0,scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,{}", pad((w, h)));
     let mut a = head(base);
     a.push(file.into());
     a.extend(["-map", "0:v:0", "-an", "-sn", "-vf", vf.as_str(), "-f", "rawvideo", "-"].map(OsString::from));
@@ -646,7 +647,10 @@ fn audio_args(file: &Path, base: f64, tracks: usize, rate: f32) -> Vec<OsString>
         x => format!(",atempo={x}"),
     };
     let ins: String = (0..tracks).map(|i| format!("[0:a:{i}]")).collect();
-    let fc = format!("{ins}amix=inputs={tracks}:normalize=0,aresample=48000{tempo}[a]");
+    // Sortie brute : les horodatages du fichier sont perdus. Sans async, un son qui commence après l'image, ou
+    // qui saute à une jonction de segments (amorce AAC), était lu collé, donc en avance sur l'image, d'un écart
+    // variable selon le clip et le point de départ. Ici : silence ajouté ou son coupé dès 10 ms d'écart.
+    let fc = format!("{ins}amix=inputs={tracks}:normalize=0,aresample=48000:async=1:min_hard_comp=0.01:first_pts=0{tempo}[a]");
     let mut a = head(base);
     a.push(file.into());
     a.extend(["-filter_complex", fc.as_str(), "-map", "[a]", "-vn", "-sn", "-f", "f32le", "-ar", "48000", "-ac", "2", "-"].map(OsString::from));
@@ -833,15 +837,37 @@ mod tests {
         let s = line(still_args(f, 0.0, (594, 334)));
         assert!(s.contains("-frames:v 1") && s.contains("scale=594:334") && s.contains("pad=594:334"), "{s}");
         let v = line(video_args(f, 0.0, (594, 334)));
-        assert!(v.contains("fps=60,scale=594:334") && !v.contains("hwaccel") && !v.contains("-frames:v"), "{v}");
+        assert!(v.contains("fps=60:start_time=0,scale=594:334") && !v.contains("hwaccel") && !v.contains("-frames:v"), "{v}");
+    }
+
+    /// Son qui commence 0,5 s après l'image dans le fichier : le lecteur doit sortir 0,5 s de silence avant
+    /// lui (avant, il était lu tout de suite, donc 0,5 s en avance sur l'image).
+    #[test]
+    #[ignore = "lance ffmpeg"]
+    fn late_audio_track_stays_late() {
+        let dir = std::env::temp_dir().join(format!("clipper-sync-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("late.mp4");
+        let ok = Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=30:d=2", "-itsoffset", "0.5", "-f", "lavfi", "-i", "sine=f=440:d=1.5:r=48000"])
+            .args(["-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-c:a", "aac"])
+            .arg(&f)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let out = command("ffmpeg", audio_args(&f, 0.0, 1, 1.0)).output().unwrap().stdout;
+        let samples: Vec<f32> = out.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let first = samples.iter().position(|s| s.abs() > 0.01).unwrap() as f64 / 2.0 / 48_000.0;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!((first - 0.5).abs() < 0.06, "son entendu à {first:.3} s, attendu 0,5 s");
     }
 
     #[test]
     fn audio_mixes_every_track_and_follows_the_speed() {
         let f = Path::new("c.mp4");
         let a = line(audio_args(f, 0.0, 3, 1.0));
-        assert!(a.contains("[0:a:0][0:a:1][0:a:2]amix=inputs=3:normalize=0,aresample=48000[a]"), "{a}");
-        assert!(line(audio_args(f, 0.0, 1, 2.0)).contains("aresample=48000,atempo=2[a]"));
+        assert!(a.contains("[0:a:0][0:a:1][0:a:2]amix=inputs=3:normalize=0,aresample=48000:async=1:min_hard_comp=0.01:first_pts=0[a]"), "{a}");
+        assert!(line(audio_args(f, 0.0, 1, 2.0)).contains("first_pts=0,atempo=2[a]"));
         assert!(line(audio_args(f, 0.0, 1, 0.25)).contains("atempo=0.5,atempo=0.5[a]"), "0,25 : deux fois 0,5");
     }
 }

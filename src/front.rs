@@ -25,8 +25,6 @@ pub enum Tab {
     Stats,
     /// Démarrage, administrateur, puce d'encodage, mode étiré, limites connues.
     Advanced,
-    /// Fonctions à l'essai, désactivées par défaut (kills de Valorant).
-    Experimental,
 }
 
 impl Tab {
@@ -40,11 +38,10 @@ impl Tab {
             Tab::Tools => "tools",
             Tab::Stats => "stats",
             Tab::Advanced => "advanced",
-            Tab::Experimental => "experimental",
         }
     }
     pub fn parse(s: &str) -> Option<Tab> {
-        [Tab::Home, Tab::Clip, Tab::Audio, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced, Tab::Experimental].into_iter().find(|t| t.name() == s)
+        [Tab::Home, Tab::Clip, Tab::Audio, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced].into_iter().find(|t| t.name() == s)
     }
 }
 
@@ -164,13 +161,9 @@ pub struct Front {
     /// Dernier jeu clippé et son icône à la taille d'affichage (taille en pixels, relu après chaque clip).
     pub game: Option<(u32, Option<(String, Option<tiny_skia::Pixmap>)>)>,
     /// Marque-pages de la vidéo affichée, lus une fois par vidéo.
-    pub marks: Option<(PathBuf, Vec<f64>, Vec<f64>)>,
-    /// Clips dont les kills ont déjà été demandés (une seule recherche par clip et par lancement).
-    pub kills_asked: std::collections::HashSet<PathBuf>,
+    pub marks: Option<(PathBuf, Vec<f64>)>,
     /// Un clip se lit dans le grand cadre de l'accueil (front_home.rs).
     pub home_play: bool,
-    /// Moments forts du clip de l'aperçu Expérimental, lus une fois (pas à chaque image) ; vidé quand ils changent.
-    pub exp_kills: Option<(PathBuf, Option<Vec<f64>>)>,
     /// Icônes des jeux par (dossier, taille en pixels), pour les miniatures (gameicon.rs).
     pub game_icons: HashMap<(String, u32), Option<tiny_skia::Pixmap>>,
     pub v_sel: Option<PathBuf>,
@@ -370,9 +363,7 @@ impl Front {
             home_asked: false,
             game: None,
             marks: None,
-            kills_asked: Default::default(),
             home_play: false,
-            exp_kills: None,
             game_icons: Default::default(),
             v_sel: None,
             v_multi: Default::default(),
@@ -474,20 +465,14 @@ impl Front {
         self.toasts.push(Toast { kind: kind.into(), text: text.into(), path, t0: Instant::now(), out: None });
     }
 
-    /// Marque-pages et kills de la vidéo affichée (en secondes depuis son début). Kills jamais cherchés
-    /// (clip Valorant d'avant) : demandés une fois en fond, les traits arrivent quand c'est fait.
-    pub fn marks_of_current(&mut self) -> (Vec<f64>, Vec<f64>) {
-        let Some(p) = self.cur().map(|v| v.path.clone()) else { return (vec![], vec![]) };
-        if self.marks.as_ref().is_none_or(|(q, ..)| *q != p) {
-            // Kills : seulement avec l'option expérimentale (Réglages > Expérimental).
-            let exp = self.cfg.experimental_kills;
-            let kills = if exp { crate::library::read_times(&p, crate::library::KILLS) } else { Some(vec![]) };
-            if kills.is_none() && self.kills_asked.insert(p.clone()) {
-                self.send(Cmd::Video(VideoAct::Kills, p.clone()));
-            }
-            self.marks = Some((p.clone(), crate::library::read_times(&p, crate::library::MARKS).unwrap_or_default(), kills.unwrap_or_default()));
+    /// Marque-pages de la vidéo affichée (en secondes depuis son début), lus une fois par vidéo.
+    pub fn marks_of_current(&mut self) -> Vec<f64> {
+        let Some(p) = self.cur().map(|v| v.path.clone()) else { return vec![] };
+        if self.marks.as_ref().is_none_or(|(q, _)| *q != p) {
+            let m = crate::library::read_times(&p, crate::library::MARKS).unwrap_or_default();
+            self.marks = Some((p, m));
         }
-        self.marks.as_ref().map(|(_, m, k)| (m.clone(), k.clone())).unwrap_or_default()
+        self.marks.as_ref().map(|(_, m)| m.clone()).unwrap_or_default()
     }
 
     pub fn cur(&self) -> Option<&Vid> {
@@ -583,7 +568,7 @@ impl Front {
                 // Miniatures manquantes refaites en tâche de fond : relues tout de suite.
                 self.thumbs.retain(|_, t| t.is_some());
                 self.thumb_miss.clear();
-                (self.marks, self.exp_kills) = (None, None); // kills trouvés entre-temps : relus
+                self.marks = None; // marque-pages posés entre-temps : relus
             }
             Event::Videos(items) => {
                 let vids: Vec<Vid> = items
@@ -606,7 +591,7 @@ impl Front {
                 // Liste relue (nouveau clip, onglet rouvert) : les miniatures absentes sont réessayées.
                 self.thumbs.retain(|_, t| t.is_some());
                 self.thumb_miss.clear();
-                (self.marks, self.exp_kills) = (None, None); // kills trouvés entre-temps : relus
+                self.marks = None; // marque-pages posés entre-temps : relus
                 let had = self.v_sel.clone();
                 // Vidéos cochées disparues (supprimées, renommées) : retirées de la sélection.
                 self.v_multi.retain(|p| vids.iter().any(|v| &v.path == p));
@@ -711,18 +696,15 @@ impl Front {
         if let Some(v) = self.update.clone() {
             // Nouvelle version publiée : page imposée, ni onglets ni raccourcis tant qu'elle n'est pas installée.
             self.update_page(ui, w, h, &v);
-        } else if self.cfg.share_detection != Some(true) && self.cfg.share_asked != env!("CARGO_PKG_VERSION") {
-            // Question du partage en plein écran (comme la page de mise à jour) : au premier lancement, puis à
-            // chaque nouvelle version tant que la réponse n'est pas « oui ».
-            self.share_page(ui, w, h);
         } else if self.fullscreen && (self.tab == Tab::Videos || (self.tab == Tab::Home && self.home_play)) {
             // Vidéo en grand écran : le lecteur occupe toute la fenêtre.
             self.player_view(ui, r(0.0, 0.0, w, h), 0.0);
         } else {
             self.titlebar(ui, w);
-            // Corps entre la barre du haut et le dock ; Réglages et Outils commencent par leurs pilules.
-            let (top, dock) = (crate::front_home::TOP_H, crate::front_home::DOCK_H);
-            let body = self.group_pills(ui, r(1.0, top, w - 2.0, h - top - dock));
+            // Corps jusqu'en bas : le dock flotte par-dessus (pas de bande vide pleine largeur), les zones
+            // défilantes gardent sa hauteur en dessous. Réglages et Outils commencent par leurs pilules.
+            ui.s.foot = crate::front_home::DOCK_H;
+            let body = self.group_pills(ui, r(1.0, crate::front_home::TOP_H, w - 2.0, h - crate::front_home::TOP_H - 1.0));
             self.sub_on = None; // chaque onglet déclare ses sous-onglets en se dessinant
             match self.tab {
                 Tab::Home => self.tab_home(ui, body),
@@ -733,7 +715,6 @@ impl Front {
                 Tab::Tools => self.tab_tools(ui, body),
                 Tab::Stats => self.tab_stats(ui, body),
                 Tab::Advanced => self.tab_advanced(ui, body),
-                Tab::Experimental => self.tab_experimental(ui, body),
             }
             self.dock(ui, w, h);
             self.overlays(ui, w, h);
@@ -991,7 +972,7 @@ impl Front {
         }
         // menu du clic droit sur un clip
         if let Some((path, (mx, my))) = self.ctx.clone() {
-            let mut items: Vec<(&str, &'static str, &str, bool)> = vec![
+            let items = [
                 ("play", "clip", "Lire ici", false),
                 ("open", "arrow", "Ouvrir avec le lecteur", false),
                 ("open_folder", "folder", "Ouvrir le dossier", false),
@@ -1002,12 +983,6 @@ impl Front {
                 ("rename", "pen", "Renommer", false),
                 ("delete", "trash", "Supprimer", true),
             ];
-            // Option expérimentale activée, clip de Valorant : les deux exports « kills », signalés comme tels.
-            if self.cfg.experimental_kills {
-                items.insert(7, ("high", "b-clip", "Expérimental : moments forts", false));
-                items.insert(8, ("dkills", "dl", "Expérimental : Discord kills", false));
-                items.insert(9, ("vkills", "screen", "Expérimental : vertical kills", false));
-            }
             let mh = 8.0 + items.len() as f32 * 32.0 + 9.0;
             let q = r(mx.min(w - 258.0), my.min(h - mh - 8.0).max(8.0), 250.0, mh);
             ui.s.block = Some(q);
@@ -1045,9 +1020,6 @@ impl Front {
                     "discord50" => self.send(Cmd::Video(VideoAct::Discord(50_000_000), path)),
                     "vfill" => self.send(Cmd::Video(VideoAct::Vertical(true), path)),
                     "vcrop" => self.send(Cmd::Video(VideoAct::Vertical(false), path)),
-                    "high" => self.send(Cmd::Video(VideoAct::Highlights, path)),
-                    "dkills" => self.send(Cmd::Video(VideoAct::DiscordKills, path)),
-                    "vkills" => self.send(Cmd::Video(VideoAct::VerticalKills, path)),
                     "play" => {
                         self.pick(Some(path));
                         self.player.toggle();

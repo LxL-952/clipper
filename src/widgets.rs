@@ -92,6 +92,8 @@ pub struct UiState {
     /// Glissement de la barre de défilement : (zone, écart souris / haut du curseur).
     drag_scroll: Option<(u64, f32)>,
     in_overlay: bool,
+    /// Place sous le contenu des zones défilantes : le dock flottant passe par-dessus sans rien cacher.
+    pub foot: f32,
 }
 
 pub struct Ui<'a> {
@@ -127,7 +129,8 @@ impl<'a> Ui<'a> {
         self.s.animating = false;
         self.s.hand = false;
         self.s.in_overlay = false;
-        self.s.covers = std::mem::take(&mut self.s.covers_next);
+        self.s.foot = 0.0;
+        self.s.covers =std::mem::take(&mut self.s.covers_next);
         if self.s.popup.is_none() {
             self.s.block = None;
         }
@@ -546,6 +549,7 @@ impl<'a> Ui<'a> {
 
     /// Ferme la zone : molette, bornes, barre de défilement (10 px, comme ::-webkit-scrollbar).
     pub fn scroll_end(&mut self, wid: u64, view: R, content_h: f32, clip: (i32, i32, i32, i32)) {
+        let content_h = content_h + self.s.foot;
         self.c.oy = 0.0;
         self.c.restore_clip(clip);
         let max = (content_h - view.h).max(0.0);

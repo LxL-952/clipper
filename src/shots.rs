@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 fn demo() -> Value {
     json!({"page": "index", "tab": null,
-        "config": {"share_detection": false, "share_asked": env!("CARGO_PKG_VERSION"), "buffer_secs": 180, "clip": {"height": 1080, "fps": 60}, "encoder": "h264_nvenc", "quality": 1.0,
+        "config": {"buffer_secs": 180, "clip": {"height": 1080, "fps": 60}, "encoder": "h264_nvenc", "quality": 1.0,
             "container": "mp4", "audio_tracks": ["game", "mic"], "out_device": null, "mic_device": "{0.0.1.00000000}.{b2c1}", "game_volume": 1.0,
             "mic_volume": 0.8, "mic_muted": false, "key_clip": "Alt+KeyX", "key_rec": "Alt+KeyR", "key_bar": "Alt+KeyZ",
             "out_dir": "C:\\Users\\Joueur\\Videos\\Clipper", "ffmpeg": "ffmpeg", "driver_branch": "game_ready", "encode_chip": "auto", "monitor": 0,
@@ -62,7 +62,7 @@ fn idle_tabs_do_not_redraw() {
     let none = Input { mouse: (-1.0, -1.0), ..Default::default() };
     let mut c = Canvas::new(1110, 690, 1.0);
     let mut busy = vec![];
-    for tab in [Tab::Home, Tab::Clip, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced, Tab::Experimental] {
+    for tab in [Tab::Home, Tab::Clip, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced] {
         f.select_tab(tab);
         let mut st = UiState::default();
         let t0 = std::time::Instant::now();
@@ -108,15 +108,6 @@ fn every_tab() {
     shot(&mut f, "advanced", 1110, if open { 1500 } else { 900 }, 1.0, &none);
     // Taille minimale de la fenêtre, 125 % : barre latérale et onglet, rien ne se chevauche.
     shot(&mut f, "advanced-min", 1313, 750, 1.25, &none);
-    f.tab = Tab::Experimental;
-    f.cfg.experimental_kills = true;
-    shot(&mut f, "experimental", 1110, 690, 1.0, &none);
-    f.cfg.share_detection = None;
-    f.cfg.share_asked.clear();
-    shot(&mut f, "share", 1110, 690, 1.0, &none);
-    shot(&mut f, "share-min", 1313, 750, 1.25, &none);
-    f.cfg.share_detection = Some(false);
-    f.cfg.share_asked = env!("CARGO_PKG_VERSION").into();
     // Nouvelle version : page imposée, à la taille minimale et en grand, puis avec un échec réseau.
     f.update = Some("1.3.0".into());
     shot(&mut f, "update-min", 1313, 700, 1.25, &none);
@@ -126,6 +117,7 @@ fn every_tab() {
     f.tab = Tab::Audio;
     f.levels = (0.55, 0.3);
     shot(&mut f, "audio", 1110, if open { 1100 } else { 690 }, 1.0, &none);
+    shot(&mut f, "audio-min", 1050, 600, 1.0, &none);
     f.tab = Tab::Videos;
     let items: Vec<Video> = (0..7u64)
         .map(|i| Video {
@@ -142,6 +134,9 @@ fn every_tab() {
         .collect();
     f.on(&Event::Videos(items));
     shot(&mut f, "videos", 1110, 690, 1.0, &none);
+    // Taille minimale (1050x600) et 125 % : rien sous le dock, rien qui se chevauche.
+    shot(&mut f, "videos-min", 1050, 600, 1.0, &none);
+    shot(&mut f, "videos-125", 1313, 750, 1.25, &none);
     // Accueil, avec les vidéos ci-dessus et le bandeau « pas en administrateur ».
     f.tab = Tab::Home;
     shot(&mut f, "home", 1110, 690, 1.0, &none);

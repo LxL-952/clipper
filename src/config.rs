@@ -4,11 +4,10 @@ use std::path::PathBuf;
 /// Réglages appliqués sans relancer la capture (aucun trou dans le buffer). Une seule liste pour la fenêtre
 /// et pour main.rs : avant, deux copies divergeaient (« mic_muted » instantané pour l'une, relance pour l'autre).
 /// Volumes, boost et sourdine du micro : appliqués en direct par le mélangeur audio (audio::Audio::levels).
-pub const LIVE: [&str; 33] = [
+pub const LIVE: [&str; 28] = [
     "driver_branch", "out_dir", "container", "overlay_mode", "overlay_items", "overlay_corner", "overlay_size", "overlay_opacity", "overlay_refresh_ms",
     "overlay_gpus", "overlay_graphs", "intro", "sounds", "update_check", "delete_permanent", "delete_confirm", "key_clip", "key_rec", "key_bar",
     "key_overlay", "admin_mode", "minimize_to_tray", "key_clipping", "key_mark", "mic_muted", "game_volume", "mic_volume", "mic_boost_db",
-    "experimental_kills", "exp_discord_kills", "exp_vertical_kills", "share_detection", "share_asked",
 ];
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -97,16 +96,6 @@ pub struct Config {
     pub admin_mode: bool,
     /// Bouton « – » : la fenêtre va dans la zone de notification (près de l'horloge) au lieu de la barre des tâches.
     pub minimize_to_tray: bool,
-    /// Expérimental : kills de Valorant repérés sur l'image des clips (traits rouges, moments forts).
-    pub experimental_kills: bool,
-    /// Expérimental : « Pour Discord » et « Vertical » ne gardent que les moments forts (coupures entre eux).
-    pub exp_discord_kills: bool,
-    pub exp_vertical_kills: bool,
-    /// Partage volontaire des extraits de détection (80x80 en gris, sans image du jeu ni son) pour améliorer
-    /// le détecteur de kills. None : pas encore demandé (question à la première ouverture).
-    pub share_detection: Option<bool>,
-    /// Version où la question du partage a été posée : sans « oui », elle revient à chaque mise à jour.
-    pub share_asked: String,
 }
 
 impl Default for Config {
@@ -160,11 +149,6 @@ impl Default for Config {
             mic_denoise: false,
             admin_mode: false,
             minimize_to_tray: true,
-            experimental_kills: false,
-            exp_discord_kills: false,
-            exp_vertical_kills: false,
-            share_detection: None,
-            share_asked: String::new(),
         }
     }
 }

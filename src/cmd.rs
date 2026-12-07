@@ -64,12 +64,4 @@ pub enum VideoAct {
     Discord(u64),
     /// Copie verticale 1080x1920 (TikTok, Shorts) : `true` image entière sur fond flou, `false` recadrage au centre.
     Vertical(bool),
-    /// Version courte du clip, seulement les kills (highlights.rs).
-    Highlights,
-    /// Expérimental : seulement les kills, sous 10 Mo, copiés dans le presse-papier.
-    DiscordKills,
-    /// Expérimental : seulement les kills, en vertical 1080x1920 (image entière sur fond flou).
-    VerticalKills,
-    /// Chercher les kills d'un clip ouvert dans le lecteur (traits rouges).
-    Kills,
 }

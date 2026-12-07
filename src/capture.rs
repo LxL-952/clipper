@@ -1295,11 +1295,6 @@ fn save(cfg: &Config, snap: &Snapshot, kind: &str, target: f64) -> Result<(PathB
         }
         // Planche d'aperçus de la barre de temps.
         crate::library::make_strip(&cfg, &file);
-        // Moments forts du clip (expérimental), priorité « inactive » : traits rouges du lecteur.
-        if cfg.experimental_kills {
-            crate::highlights::kills_of(&cfg, &file);
-            crate::library::thumbs_ready();
-        }
     });
     Ok((out, want))
 }
