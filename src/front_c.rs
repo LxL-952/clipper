@@ -326,7 +326,15 @@ impl Front {
         let (x, w) = (view.x + 22.0, view.w - 44.0 - 10.0);
         let mut y = view.y + 4.0;
 
-        y = self.sect(ui, "Démarrage et fenêtre", x, y, w, true);
+        y = self.sect(ui, "Apparence", x, y, w, true);
+        self.lab(ui.c, x, y, 34.0, "Thème", Some("Change toute la fenêtre, tout de suite."));
+        let opts: Vec<(String, bool)> = crate::front::THEMES.iter().map(|t| (t.1.to_string(), true)).collect();
+        let fw = 240.0f32.min(w - 160.0);
+        if let Some(i) = ui.select(id("theme"), r(x + w - fw, y, fw, 34.0), &opts, crate::front::THEMES.iter().position(|t| t.0 == self.cfg.theme)) {
+            self.set("theme", json!(crate::front::THEMES[i].0));
+        }
+        y += 54.0;
+        y = self.sect(ui, "Démarrage et fenêtre", x, y, w, false);
         let (hit, hh) = self.sw_row(ui, id("autoSw"), x, y, w, "Ouvrir au démarrage", "Clipper se lance avec Windows, réduit dans la zone de notification.", self.autostart, false);
         if hit {
             self.autostart = !self.autostart;

@@ -24,14 +24,43 @@ impl Col {
     }
     /// Mélange vers `o` (t = 0 : self, t = 1 : o).
     pub fn mix(self, o: Col, t: f32) -> Col {
+        let (s, o) = (self.themed(), o.themed()); // mélange des teintes du thème, pas des violettes
         let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t.clamp(0.0, 1.0)).round() as u8;
-        Col(m(self.0, o.0), m(self.1, o.1), m(self.2, o.2), m(self.3, o.3))
+        Col(m(s.0, o.0), m(s.1, o.1), m(s.2, o.2), m(s.3, o.3))
     }
     /// Le tampon est en BGRA : rouge et bleu échangés ici, une fois pour toutes.
     fn sk(self) -> Color {
-        Color::from_rgba8(self.2, self.1, self.0, self.3)
+        let c = self.themed();
+        Color::from_rgba8(c.2, c.1, c.0, c.3)
+    }
+    /// Apparence OG : chaque couleur de la palette violette remplacée par sa sœur orange et verte (opacité
+    /// gardée). Une seule table ici : aucun écran n'a sa propre version des couleurs.
+    fn themed(self) -> Col {
+        if !OG.load(std::sync::atomic::Ordering::Relaxed) {
+            return self;
+        }
+        let rgb = u32::from_be_bytes([0, self.0, self.1, self.2]);
+        match OG_MAP.iter().find(|(v, _)| *v == rgb) {
+            Some((_, o)) => Col((o >> 16) as u8, (o >> 8) as u8, *o as u8, self.3),
+            None => self,
+        }
     }
 }
+
+/// Apparence OG active (couleurs d'avant la DA violette du 6/12).
+pub static OG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn og() -> bool {
+    OG.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// (violet, OG) : la palette, puis les teintes écrites en dur dans les écrans (sous-titres, cadres, curseurs).
+const OG_MAP: [(u32, u32); 27] = [
+    (0x0e0c15, 0x0a0d0a), (0x13111c, 0x141913), (0x1c1a28, 0x192018), (0x0f0d17, 0x0d110c), (0x252236, 0x222a20),
+    (0x2d2a42, 0x2a3327), (0x302c45, 0x2b3429), (0x403a5c, 0x3c4739), (0xf1edfa, 0xf3f5ee), (0xd4cee8, 0xcfd6c6),
+    (0xb3acce, 0xabb5a2), (0x928bb0, 0x8a957f), (0x9b87ff, 0xff7d2e), (0x140d33, 0x1d0e03), (0xddd5ff, 0xffd2b0),
+    (0x5bd69a, 0x9ed672), (0xffc94d, 0xebc85e), (0x554e78, 0x4a5646), (0xb8a9ff, 0xff9148), (0x0a0912, 0x080a08),
+    (0x35304c, 0x333d30), (0x3e385a, 0x3a4537), (0x2f2a44, 0x2f382c), (0x5c557a, 0x58654f), (0x413b5d, 0x3d4838),
+    (0x433d60, 0x3e4a3a), (0x5a5378, 0x56634f),
+];
 
 /// Palette de l'interface (variables CSS de l'ancienne page).
 pub mod pal {
@@ -884,6 +913,7 @@ impl Canvas {
         }
         let pw = self.pm.width() as i32;
         // Couleur prémultipliée, ordre BGRA du tampon.
+        let c = c.themed();
         let a = c.3 as u32;
         let (pb, pg, pr) = (c.2 as u32 * a / 255, c.1 as u32 * a / 255, c.0 as u32 * a / 255);
         let data = self.pm.data_mut();

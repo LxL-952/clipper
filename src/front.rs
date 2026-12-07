@@ -104,6 +104,10 @@ pub struct Tools {
 
 use crate::config::LIVE;
 
+/// Apparences proposées (réglage « theme ») : (clé, nom affiché). Mises en page : front_home.rs (v4) et
+/// front_theme*.rs ; couleurs OG : gfx::OG_MAP.
+pub const THEMES: [(&str, &str); 6] = [("v4", "Plein écran"), ("v1", "Barre latérale"), ("v2", "Onglets"), ("v3", "Rail d'icônes"), ("v5", "Clips d'abord"), ("og", "OG (orange et vert)")];
+
 pub struct Front {
     pub cfg: Config,
     pub tab: Tab,
@@ -145,6 +149,8 @@ pub struct Front {
     pub hk_wait: Option<usize>,
     // barre de titre
     pub update: Option<String>,
+    /// Notes de version ouvertes sur la page de mise à jour.
+    pub upd_notes: Option<String>,
     pub upd_text: Option<String>,
     /// Installateur déjà téléchargé et vérifié en tâche de fond : le clic installe tout de suite.
     pub upd_ready: bool,
@@ -164,6 +170,10 @@ pub struct Front {
     pub marks: Option<(PathBuf, Vec<f64>)>,
     /// Un clip se lit dans le grand cadre de l'accueil (front_home.rs).
     pub home_play: bool,
+    /// Apparence « Onglets » : cases des onglets de la barre du haut, relevées à chaque dessin (tests).
+    pub nav_hit: Vec<(Tab, R)>,
+    /// Apparence « Clips d'abord » : glissement en cours sur la bande de temps sous le lecteur.
+    pub tl_scrub: bool,
     /// Fond de l'accueil : (clip, taille en pixels, image décodée à cette taille quand elle arrive).
     pub poster: Option<(PathBuf, (u32, u32), std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>)>,
     /// Icônes des jeux par (dossier, taille en pixels), pour les miniatures (gameicon.rs).
@@ -355,6 +365,7 @@ impl Front {
             conflicts: init["hotkey_conflicts"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(pretty)).collect(),
             hk_wait: None,
             update: init["update"].as_str().map(String::from),
+            upd_notes: None,
             upd_text: None,
             upd_ready: init["update_ready"] == true,
             upd_err: None,
@@ -366,6 +377,8 @@ impl Front {
             game: None,
             marks: None,
             home_play: false,
+            nav_hit: vec![],
+            tl_scrub: false,
             poster: None,
             game_icons: Default::default(),
             v_sel: None,
@@ -687,6 +700,7 @@ impl Front {
     /// Dessine toute la fenêtre et traite les entrées de cette image.
     pub fn frame(&mut self, ui: &mut Ui) {
         let now = ui.now;
+        crate::gfx::OG.store(self.cfg.theme == "og", std::sync::atomic::Ordering::Relaxed);
         self.next = None;
         self.cfg_json = None;
         (self.thumb_left, self.thumb_more, self.thumb_wait) = (2, false, false);
@@ -701,36 +715,22 @@ impl Front {
             self.update_page(ui, w, h, &v);
         } else if self.fullscreen && (self.tab == Tab::Videos || (self.tab == Tab::Home && self.home_play)) {
             // Vidéo en grand écran : le lecteur occupe toute la fenêtre.
-            self.player_view(ui, r(0.0, 0.0, w, h), 0.0);
-        } else {
-            // Accueil : l'image du dernier clip remplit la fenêtre. Autres onglets : un grand panneau flottant
-            // aux coins arrondis sur le fond, sous les pilules du haut, dessinées ensuite (en calque).
-            let edge = crate::front_home::EDGE;
-            ui.s.foot = 8.0;
-            self.sub_on = None; // chaque onglet déclare ses sous-onglets en se dessinant
-            if self.tab == Tab::Home {
-                self.tab_home(ui, r(0.0, 0.0, w, h));
+            if self.cfg.theme == "v5" {
+                self.v5_player_view(ui, r(0.0, 0.0, w, h), 0.0);
             } else {
-                ui.c.rect(r(0.0, 0.0, w, h), pal::GROUND);
-                let top = crate::front_home::TOP_H;
-                let panel = r(edge, top, w - 2.0 * edge, h - top - edge);
-                ui.c.shadow(panel, 16.0, 6.0, 18.0, pal::BLACK.a(0.35));
-                ui.c.rrect(panel, 16.0, pal::BODY);
-                let body = self.group_pills(ui, panel);
-                match self.tab {
-                    Tab::Home => {}
-                    Tab::Clip => self.tab_clip(ui, body),
-                    Tab::Audio => self.tab_audio(ui, body),
-                    Tab::Videos => self.tab_videos(ui, body),
-                    Tab::Drivers => self.tab_drivers(ui, body),
-                    Tab::Tools => self.tab_tools(ui, body),
-                    Tab::Stats => self.tab_stats(ui, body),
-                    Tab::Advanced => self.tab_advanced(ui, body),
-                }
-                ui.c.corners(panel, 16.0, pal::GROUND);
-                ui.c.border(panel, 16.0, 1.0, pal::LINE);
+                self.player_view(ui, r(0.0, 0.0, w, h), 0.0);
             }
-            self.titlebar(ui, w);
+        } else {
+            self.sub_on = None; // chaque onglet déclare ses sous-onglets en se dessinant
+            // Mise en page de l'apparence choisie (navigation, barre de titre, cadre du corps) : front_theme*.rs.
+            match self.cfg.theme.as_str() {
+                "og" => self.og_layout(ui, w, h),
+                "v1" => self.v1_layout(ui, w, h),
+                "v2" => self.v2_layout(ui, w, h),
+                "v3" => self.v3_layout(ui, w, h),
+                "v5" => self.v5_layout(ui, w, h),
+                _ => self.v4_layout(ui, w, h),
+            }
             self.overlays(ui, w, h);
             ui.popups();
             ui.c.border(r(0.0, 0.0, w, h), 0.0, 1.0, hex(0x35304c));
@@ -862,6 +862,13 @@ impl Front {
 
     /// Info-bulle sous un bouton survolé plus de 0,5 s (un seul calque, rien tant que la souris bouge ailleurs).
     pub(crate) fn tooltip(&mut self, ui: &mut Ui, wid: u64, q: R, text: &str) {
+        self.tooltip_at(ui, wid, q, text, false);
+    }
+    /// Info-bulle à droite d'une case (rail de navigation).
+    pub(crate) fn tooltip_side(&mut self, ui: &mut Ui, wid: u64, q: R, text: &str) {
+        self.tooltip_at(ui, wid, q, text, true);
+    }
+    fn tooltip_at(&mut self, ui: &mut Ui, wid: u64, q: R, text: &str, side: bool) {
         let hot = ui.hot(q) && ui.s.active == 0;
         match self.tip {
             Some((i, _)) if i == wid && !hot => self.tip = None,
@@ -875,18 +882,36 @@ impl Front {
             return self.wake_in(wait);
         }
         let tw = text_w(text, F::s(12.0, 500)) + 20.0;
-        let (sw, _) = ui.c.size();
-        // Dessinée après le contenu de l'onglet (overlays), sinon il la recouvrait.
-        self.tip_box = Some((r((q.cx() - tw / 2.0).min(sw - 8.0 - tw).max(8.0), q.bottom() + 6.0, tw, 26.0), text.to_string()));
+        let (sw, sh) = ui.c.size();
+        // Dessinée après le contenu de l'onglet (overlays), sinon il la recouvrait. Rail de gauche (`side`) : à
+        // droite de la case ; sinon sous le bouton, ou au-dessus s'il est en bas de la fenêtre.
+        let b = if side {
+            r(q.right() + 8.0, q.cy() - 13.0, tw, 26.0)
+        } else {
+            let y = if q.bottom() + 6.0 + 26.0 > sh - 60.0 { q.y - 6.0 - 26.0 } else { q.bottom() + 6.0 };
+            r((q.cx() - tw / 2.0).min(sw - 8.0 - tw).max(8.0), y, tw, 26.0)
+        };
+        self.tip_box = Some((b, text.to_string()));
     }
 
-    fn titlebar(&mut self, ui: &mut Ui, w: f32) {
-        // Logo, état, jeu, Clip, REC, boutons de fenêtre : voir front_home.rs.
-        let pills = self.top_bar(ui, w);
-        // (Nouvelle version : plus de bandeau ici, voir `update_page`.)
-        // Glisser la fenêtre : appui dans la barre de titre, hors de tout contrôle. Double-clic : agrandir /
-        // restaurer, comme une fenêtre de Windows.
-        if ui.i.pressed && ui.s.active == 0 && ui.i.mouse.1 < crate::front_home::TOP_H && ui.i.mouse.1 >= 0.0 && !pills.iter().any(|q| q.has(ui.i.mouse)) && ui.s.popup.is_none() && self.intro.is_none() {
+    /// Corps de l'onglet en cours (commun à toutes les apparences ; l'accueil est propre à chacune).
+    pub(crate) fn tab_body(&mut self, ui: &mut Ui, body: R) {
+        match self.tab {
+            Tab::Home => {}
+            Tab::Clip => self.tab_clip(ui, body),
+            Tab::Audio => self.tab_audio(ui, body),
+            Tab::Videos => self.tab_videos(ui, body),
+            Tab::Drivers => self.tab_drivers(ui, body),
+            Tab::Tools => self.tab_tools(ui, body),
+            Tab::Stats => self.tab_stats(ui, body),
+            Tab::Advanced => self.tab_advanced(ui, body),
+        }
+    }
+
+    /// Glisser la fenêtre : appui dans la barre de titre (`top` px), hors de tout contrôle et des cases `skip`.
+    /// Double-clic : agrandir / restaurer, comme une fenêtre de Windows.
+    pub(crate) fn drag_zone(&mut self, ui: &mut Ui, top: f32, skip: &[R]) {
+        if ui.i.pressed && ui.s.active == 0 && ui.i.mouse.1 < top && ui.i.mouse.1 >= 0.0 && !skip.iter().any(|q| q.has(ui.i.mouse)) && ui.s.popup.is_none() && self.intro.is_none() {
             if ui.i.dbl {
                 self.toggle_max();
             } else {
@@ -908,8 +933,8 @@ impl Front {
         }
         // (Pas en administrateur : bandeau de l'accueil, voir front_home.rs.)
         // bandeau des réglages
-        // En bas à droite, dans le coin du panneau flottant.
-        let mut bottom = h - crate::front_home::EDGE - 8.0;
+        // En bas à droite : dans le coin du panneau flottant (plein écran), sinon au bord de la fenêtre.
+        let mut bottom = if self.cfg.theme == "v4" { h - crate::front_home::EDGE - 8.0 } else { h - 16.0 };
         if let Some((t, hint, _)) = self.save_msg.clone() {
             let bw = (28.0 + text_w(&t, F::s(13.0, 600)).max(text_w(&hint, F::s(12.0, 400)))).ceil();
             let q = r(w - 16.0 - bw, bottom - 54.0, bw, 54.0);
@@ -1083,41 +1108,99 @@ impl Front {
     /// le plus souvent déjà téléchargé et vérifié en tâche de fond : le clic l'installe tout de suite.
     fn update_page(&mut self, ui: &mut Ui, w: f32, h: f32, v: &str) {
         ui.c.rect(r(0.0, 0.0, w, h), pal::GROUND);
-        ui.c.glow(w / 2.0, h / 2.0, 360.0, pal::SIGNAL.a(0.08));
+        // Deux halos d'accent décalés : de la profondeur sans image à charger.
+        ui.c.glow(w * 0.3, h * 0.25, 420.0, pal::SIGNAL.a(0.10));
+        ui.c.glow(w * 0.75, h * 0.8, 380.0, pal::SIGNAL.a(0.06));
         ui.c.border(r(0.0, 0.0, w, h), 0.0, 1.0, hex(0x35304c));
-        // Logo en haut à droite.
         let lf = F::s(15.0, 700).ls(-0.01);
-        let lx = w - 24.0 - text_w("Clipper", lf) - 30.0;
-        crate::gfx::logo(ui.c, lx, 17.0, 22.0, 1.0, tiny_skia::Transform::identity());
-        ui.c.text(lx + 30.0, 13.0, 30.0, "Clipper", lf, pal::TEXT);
+        crate::gfx::logo(ui.c, 22.0, 17.0, 22.0, 1.0, tiny_skia::Transform::identity());
+        ui.c.text(52.0, 13.0, 30.0, "Clipper", lf, pal::TEXT);
         // Encadré centré.
-        let q = r(((w - 440.0) / 2.0).round(), ((h - 312.0) / 2.0).round(), 440.0, 312.0);
-        ui.c.shadow(q, 14.0, 18.0, 30.0, pal::BLACK.a(0.5));
-        ui.c.rrect(q, 14.0, pal::PANEL);
-        ui.c.border(q, 14.0, 1.0, pal::LINE2);
-        crate::gfx::heart(ui.c, q.x + (q.w - 36.0) / 2.0, q.y + 30.0, 36.0, 1.0);
+        let q = r(((w - 460.0) / 2.0).round(), ((h - 384.0) / 2.0).round(), 460.0, 384.0);
+        ui.c.shadow(q, 18.0, 20.0, 36.0, pal::BLACK.a(0.55));
+        ui.c.rrect(q, 18.0, pal::PANEL);
+        ui.c.border(q, 18.0, 1.0, pal::LINE2);
         let centered = |ui: &mut Ui, y: f32, lh: f32, t: &str, f: F, col: Col| {
             ui.c.text(q.x + ((q.w - text_w(t, f)) / 2.0).round(), y, lh, t, f, col);
         };
-        centered(ui, q.y + 80.0, 30.0, "A new version is here", F::s(22.0, 700).ls(-0.01), pal::TEXT);
-        let sub = format!("Clipper {v} is ready. You're on {}.", env!("CARGO_PKG_VERSION"));
-        centered(ui, q.y + 114.0, 20.0, &sub, F::s(13.0, 400), pal::TEXT3);
+        // Pastille « 2.1.0 → 2.2.0 ».
+        let badge = format!("{}  →  {v}", env!("CARGO_PKG_VERSION"));
+        let bf = F::m(12.0, 600);
+        let bw = text_w(&badge, bf) + 28.0;
+        let bq = r(q.x + ((q.w - bw) / 2.0).round(), q.y + 26.0, bw, 26.0);
+        ui.c.rrect(bq, 13.0, pal::SIGNAL.a(0.14));
+        ui.c.border(bq, 13.0, 1.0, pal::SIGNAL.a(0.5));
+        ui.c.text_in(bq, 0, &badge, bf, pal::SIGNAL_TEXT);
+        crate::gfx::heart(ui.c, q.x + (q.w - 34.0) / 2.0, q.y + 72.0, 34.0, 1.0);
+        centered(ui, q.y + 118.0, 32.0, "A new version is here", F::s(24.0, 700).ls(-0.015), pal::TEXT);
+        centered(ui, q.y + 152.0, 20.0, &format!("Clipper {v} is ready to install."), F::s(13.0, 400), pal::TEXT3);
         let busy = self.upd_text.is_some();
         let label = self.upd_text.clone().unwrap_or_else(|| "Download the new version".into());
-        let b = r(q.x + 40.0, q.y + 164.0, q.w - 80.0, 46.0);
-        if ui.btn(id("upd-go"), b, &label, (!busy).then_some("dl"), Btn::P.off(busy)) {
+        let b = r(q.x + 40.0, q.y + 196.0, q.w - 80.0, 46.0);
+        if ui.btn(id("upd-go"), b, &label, (!busy).then_some("dl"), Btn::P.off(busy)) && self.upd_notes.is_none() {
             self.upd_err = None;
             self.upd_text = Some(if self.upd_ready { "Installing…" } else { "Downloading…" }.into());
             self.send(Cmd::UpdateInstall);
         }
-        match &self.upd_err {
-            Some(e) => centered(ui, q.y + 226.0, 18.0, e, F::s(12.0, 400), hex(0xffb4a8)),
-            None => centered(ui, q.y + 226.0, 18.0, "Your clips and settings are kept.", F::s(12.0, 400), pal::TEXT3),
+        let nb = r(q.x + 40.0, b.bottom() + 10.0, q.w - 80.0, 38.0);
+        if ui.btn(id("upd-notes"), nb, "Read the patch notes", Some("info"), Btn::N) && self.upd_notes.is_none() {
+            let n = crate::update::notes();
+            self.upd_notes = Some(if n.trim().is_empty() { "No notes were published for this version.".into() } else { n });
         }
-        centered(ui, q.y + 262.0, 18.0, "Thanks for clipping with us", F::s(12.0, 500), pal::SIGNAL.a(0.85));
-        // Glisser la fenêtre : appui hors de l'encadré.
-        if ui.i.pressed && ui.s.active == 0 && !q.has(ui.i.mouse) && self.intro.is_none() {
+        match &self.upd_err {
+            Some(e) => centered(ui, nb.bottom() + 18.0, 18.0, e, F::s(12.0, 400), hex(0xffb4a8)),
+            None => centered(ui, nb.bottom() + 18.0, 18.0, "Your clips and settings are kept.", F::s(12.0, 400), pal::TEXT3),
+        }
+        centered(ui, q.bottom() - 34.0, 18.0, "Thanks for clipping with us", F::s(12.0, 500), pal::SIGNAL.a(0.85));
+        if self.upd_notes.is_some() {
+            self.patch_notes(ui, w, h, v);
+        } else if ui.i.pressed && ui.s.active == 0 && !q.has(ui.i.mouse) && self.intro.is_none() {
+            // Glisser la fenêtre : appui hors de l'encadré.
             self.send(Cmd::Drag);
+        }
+    }
+
+    /// Notes de version par-dessus la page de mise à jour : titres (#), puces (- ou *), **gras** ; défilantes.
+    /// Fermées par « Got it », la croix, Échap ou un clic à côté.
+    fn patch_notes(&mut self, ui: &mut Ui, w: f32, h: f32, v: &str) {
+        let text = self.upd_notes.clone().unwrap_or_default();
+        let p = r(((w - 640.0f32.min(w - 60.0)) / 2.0).round(), 40.0, 640.0f32.min(w - 60.0), h - 80.0);
+        let mut close = ui.i.key("Escape") || (ui.i.pressed && !p.has(ui.i.mouse));
+        ui.overlay(|ui| {
+            ui.c.rect(r(0.0, 0.0, w, h), pal::BLACK.a(0.6));
+            ui.c.shadow(p, 16.0, 18.0, 34.0, pal::BLACK.a(0.6));
+            ui.c.rrect(p, 16.0, pal::BODY);
+            ui.c.border(p, 16.0, 1.0, pal::LINE2);
+            ui.c.text(p.x + 26.0, p.y + 20.0, 30.0, &format!("What's new in {v}"), F::s(19.0, 700).ls(-0.01), pal::TEXT);
+            close |= ui.wbtn(id("notes-x"), r(p.right() - 48.0, p.y + 16.0, 34.0, 34.0), "x", false);
+            ui.c.rect(r(p.x + 1.0, p.y + 64.0, p.w - 2.0, 1.0), pal::LINE);
+            let view = r(p.x + 1.0, p.y + 65.0, p.w - 2.0, p.h - 65.0 - 66.0);
+            let clip = ui.scroll_begin(id("notes"), view);
+            let (x, tw) = (p.x + 26.0, p.w - 52.0 - 10.0);
+            let mut y = view.y + 16.0;
+            for line in text.lines().map(str::trim_end) {
+                let t = line.trim_start();
+                if t.is_empty() {
+                    y += 8.0;
+                } else if let Some(hd) = t.strip_prefix('#') {
+                    y += 6.0;
+                    let s = crate::gfx::md(hd.trim_start_matches('#').trim(), F::s(14.5, 700), pal::TEXT, 700, pal::TEXT);
+                    y += ui.c.para(x, y, tw, 22.0, &s, true) + 6.0;
+                } else if let Some(b) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+                    ui.c.circle(x + 4.0, y + 10.0, 2.5, pal::SIGNAL);
+                    let s = crate::gfx::md(b, F::s(13.0, 400), pal::TEXT2, 650, pal::TEXT);
+                    y += ui.c.para(x + 16.0, y, tw - 16.0, 20.0, &s, true) + 4.0;
+                } else {
+                    let s = crate::gfx::md(t, F::s(13.0, 400), pal::TEXT2, 650, pal::TEXT);
+                    y += ui.c.para(x, y, tw, 20.0, &s, true) + 4.0;
+                }
+            }
+            ui.scroll_end(id("notes"), view, y + 16.0 - view.y, clip);
+            ui.c.rect(r(p.x + 1.0, p.bottom() - 66.0, p.w - 2.0, 1.0), pal::LINE);
+            close |= ui.btn(id("notes-ok"), r(p.right() - 26.0 - 120.0, p.bottom() - 50.0, 120.0, 36.0), "Got it", None, Btn::P);
+        });
+        if close {
+            self.upd_notes = None;
         }
     }
 
@@ -1200,7 +1283,12 @@ impl Front {
         let cur = self.subs.get(prefix).filter(|k| items.iter().any(|(i, _)| i == k)).cloned().unwrap_or_else(|| items[0].0.to_string());
         // Marges : la barre n'est plus collée aux onglets du haut ni au premier encadré.
         let y = y + 8.0;
-        let f = F::s(13.5, 500);
+        // Colonne étroite (à côté d'une barre latérale) : écarts resserrés, puis police un cran plus petite,
+        // pour que le dernier sous-onglet ne déborde jamais de la colonne.
+        let fits = |f: F, gap: f32| items.iter().map(|(_, l)| text_w(l, f)).sum::<f32>() + gap * (items.len() as f32 - 1.0) <= w - 8.0;
+        let f = if fits(F::s(13.5, 500), 18.0) { F::s(13.5, 500) } else { F::s(12.5, 500) };
+        let sum: f32 = items.iter().map(|(_, l)| text_w(l, f)).sum();
+        let gap = if items.len() > 1 { ((w - 8.0 - sum) / (items.len() as f32 - 1.0)).clamp(14.0, 28.0) } else { 28.0 };
         let h = 44.0;
         let mut cx = x;
         let mut picked = None;
@@ -1216,7 +1304,7 @@ impl Front {
             if on {
                 ui.c.rect(r(cx, y + h - 2.0, tw, 2.0), pal::SIGNAL);
             }
-            cx += tw + 28.0;
+            cx += tw + gap;
         }
         ui.c.rect(r(x, y + h, w, 1.0), pal::LINE);
         let cur = match picked {

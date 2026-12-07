@@ -9,6 +9,13 @@ pub fn nudge(still: u32) -> bool {
     still >= 2
 }
 
+/// Capture affamée : sur une seconde, `sent` images envoyées dont `dup` répétées faute de nouvelle image (les
+/// segments grossissent, `still` ne voit rien). Moins d'une vraie image sur 4 : vu après un changement de
+/// résolution en pleine partie (70 vraies images sur 3600, clip figé). Moins de 10 envoyées : relevé incomplet.
+pub fn starved((sent, dup): (u32, u32)) -> bool {
+    sent >= 10 && (sent - dup.min(sent)) * 4 < sent
+}
+
 /// Capture figée, ffmpeg à relancer : 3 s sans image, ou 1 s juste après l'entrée ou la sortie d'un plein
 /// écran (`since_flip`, u32::MAX : aucune ; vu au lancement de CS2 : la session WGC s'y fige et ne repart
 /// jamais seule). ffmpeg mort : laissé au chemin « arrêté », qui relance avec une attente croissante.
@@ -55,6 +62,8 @@ pub struct Obs {
     pub desktop_capture: bool,
     /// Secondes depuis le lancement de ce ffmpeg.
     pub age: f64,
+    /// Sur la seconde : (images envoyées, dont répétées), lu dans `-progress` de ffmpeg.
+    pub sent: (u32, u32),
 }
 
 /// Fin d'une capture décidée par `Watch::step`.
@@ -79,6 +88,9 @@ pub struct Step {
     pub trim: bool,
     /// Montrer le point de maintien WGC (aucune image depuis 2 s).
     pub nudge: bool,
+    /// Point gardé tant que le jeu plein écran reste au premier plan (capture affamée) ; `starved` : à l'instant.
+    pub held: bool,
+    pub starved: bool,
     /// Capture à arrêter (puis relancer après `backoff(fails)`). `Died` et `Away` : après le nettoyage.
     pub end: Option<End>,
 }
@@ -93,12 +105,14 @@ pub struct Watch {
     full: bool,
     since_flip: u32,
     away: u32,
+    starve: u32,
+    hold: bool,
     pub fails: u32,
 }
 
 impl Watch {
     pub fn new(fullscreen: bool, fails: u32) -> Self {
-        Self { tick: 0, hot: 0, calm: 0, last_seg: None, still: 0, full: fullscreen, since_flip: u32::MAX, away: 0, fails }
+        Self { tick: 0, hot: 0, calm: 0, last_seg: None, still: 0, full: fullscreen, since_flip: u32::MAX, away: 0, starve: 0, hold: false, fails }
     }
 
     /// Relevés coûteux attendus à la seconde suivante : (charge de l'encodeur, taille de l'écran), une
@@ -114,7 +128,7 @@ impl Watch {
             self.fails = 0; // a tourné normalement
         }
         let trim = self.tick == 5 || self.tick % 60 == 0;
-        let mut out = Step { trim, nudge: false, end: None };
+        let mut out = Step { trim, nudge: false, held: false, starved: false, end: None };
         if let Some(load) = o.encoder {
             let flip;
             (self.hot, self.calm, flip) = encoder_guard(load, self.hot, self.calm, o.light);
@@ -129,7 +143,15 @@ impl Watch {
         }
         self.still = if o.newest == self.last_seg { self.still + 1 } else { 0 };
         self.last_seg = o.newest;
-        out.nudge = nudge(self.still);
+        // Point gardé dès 2 s d'affamement (le retirer affamerait de nouveau la capture), rendu à la sortie du jeu.
+        if !o.fullscreen {
+            (self.hold, self.starve) = (false, 0);
+        } else if !self.hold && o.age >= 3.0 {
+            self.starve = if starved(o.sent) { self.starve + 1 } else { 0 };
+            (self.hold, out.starved) = (self.starve >= 2, self.starve >= 2);
+        }
+        out.held = self.hold;
+        out.nudge = nudge(self.still) || self.hold;
         self.since_flip = if o.fullscreen != self.full { 0 } else { self.since_flip.saturating_add(1) };
         self.full = o.fullscreen;
         if frozen(self.still, self.since_flip, o.alive) {
@@ -158,7 +180,25 @@ mod tests {
 
     /// Une seconde de capture normale : le segment `n` a grossi.
     fn ok(n: u64) -> Obs {
-        Obs { alive: true, newest: Some((n, n * 1000)), fullscreen: true, encoder: None, light: false, rec: false, screen_changed: false, desktop_capture: false, age: 30.0 }
+        Obs { alive: true, newest: Some((n, n * 1000)), fullscreen: true, encoder: None, light: false, rec: false, screen_changed: false, desktop_capture: false, age: 30.0, sent: (60, 0) }
+    }
+
+    #[test]
+    fn starved_capture_holds_the_dot_until_the_game_leaves() {
+        assert!(starved((60, 59)) && !starved((60, 40)) && !starved((5, 5)));
+        let mut w = Watch::new(true, 0);
+        let s = w.step(&Obs { sent: (60, 59), ..ok(1) });
+        assert!(!s.nudge, "une seconde ne suffit pas");
+        let s = w.step(&Obs { sent: (60, 59), ..ok(2) });
+        assert!(s.starved && s.held && s.nudge);
+        let s = w.step(&ok(3));
+        assert!(s.held && s.nudge && !s.starved, "gardé même quand les images reviennent");
+        let s = w.step(&Obs { fullscreen: false, desktop_capture: true, ..ok(4) });
+        assert!(!s.held && !s.nudge, "rendu à la sortie du jeu");
+        let mut d = Watch::new(false, 0);
+        for n in 1..5 {
+            assert!(!d.step(&Obs { fullscreen: false, desktop_capture: true, sent: (60, 59), ..ok(n) }).held, "bureau immobile : pas un affamement");
+        }
     }
 
     #[test]

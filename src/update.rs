@@ -20,6 +20,13 @@ pub struct Release {
     url: String,
     size: u64,
     sha256: String,
+    /// Notes de version (texte de la release GitHub, Markdown simple).
+    notes: String,
+}
+
+/// Notes de version de la mise à jour trouvée (vide si aucune).
+pub fn notes() -> String {
+    FOUND.lock().unwrap().as_ref().map_or(String::new(), |r| r.notes.clone())
 }
 
 /// Dernière release si elle est plus récente que cette version (None sinon).
@@ -52,7 +59,8 @@ fn latest() -> Result<Release, String> {
         return Err(format!("Adresse refusée : {url}"));
     }
     let sha256 = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).ok_or("Empreinte SHA-256 absente : mise à jour refusée.")?.to_ascii_lowercase();
-    Ok(Release { version, url, size: asset["size"].as_u64().unwrap_or(0), sha256 })
+    let notes = j["body"].as_str().unwrap_or("").replace("\r\n", "\n");
+    Ok(Release { version, url, size: asset["size"].as_u64().unwrap_or(0), sha256, notes })
 }
 
 /// Télécharge dans %TEMP% en calculant l'empreinte au fil de l'eau ; fichier supprimé si elle diffère.

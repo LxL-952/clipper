@@ -62,7 +62,11 @@ fn idle_tabs_do_not_redraw() {
     let none = Input { mouse: (-1.0, -1.0), ..Default::default() };
     let mut c = Canvas::new(1110, 690, 1.0);
     let mut busy = vec![];
-    for tab in [Tab::Home, Tab::Clip, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced] {
+    // Apparence par défaut sur tous les onglets, les autres sur leurs pages propres (accueil, vidéos, réglages).
+    let all = [Tab::Home, Tab::Clip, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced];
+    let runs = all.iter().map(|t| ("v4", *t)).chain(crate::front::THEMES[1..].iter().flat_map(|(th, _)| [Tab::Home, Tab::Videos, Tab::Advanced].map(|t| (*th, t))));
+    for (theme, tab) in runs {
+        f.cfg.theme = theme.into();
         f.select_tab(tab);
         let mut st = UiState::default();
         let t0 = std::time::Instant::now();
@@ -76,7 +80,7 @@ fn idle_tabs_do_not_redraw() {
             std::thread::sleep(std::time::Duration::from_millis(40));
         }
         if last.0 || last.1.is_some_and(|d| d < std::time::Duration::from_secs(1)) {
-            busy.push(format!("{tab:?} : animation {} , réveil {:?}", last.0, last.1));
+            busy.push(format!("{theme} {tab:?} : animation {} , réveil {:?}", last.0, last.1));
         }
     }
     assert!(busy.is_empty(), "redessins sans raison : {busy:?}");
@@ -113,6 +117,11 @@ fn every_tab() {
     shot(&mut f, "update-min", 1313, 700, 1.25, &none);
     f.upd_err = Some("Download failed. Check your connection and try again.".into());
     shot(&mut f, "update-err", 1280, 800, 1.0, &none);
+    f.upd_notes = Some(std::fs::read_to_string("installer/notes-test.md").unwrap_or_else(|_| "## New look\n- **Six themes** in Settings › Advanced › Appearance, including the **OG** orange and green.\n- Frozen clips after a resolution change are fixed.\n\n## Faster\n- Less RAM, smoother capture.\n".repeat(4)));
+    shot(&mut f, "update-notes", 1050, 600, 1.0, &none);
+    f.cfg.theme = "og".into();
+    shot(&mut f, "update-og", 1050, 600, 1.0, &none);
+    (f.cfg.theme, f.upd_notes) = ("v4".into(), None);
     (f.update, f.upd_err) = (None, None);
     f.tab = Tab::Audio;
     f.levels = (0.55, 0.3);
@@ -453,6 +462,78 @@ fn player_stops_in_place_when_no_frame_decodes() {
     assert!(p.pos() < 1.0, "position {} : le lecteur a sauté à la fin", p.pos());
     p.close();
     let _ = std::fs::remove_file(&f);
+}
+
+/// Exemple de vidéos pour les rendus et les clics.
+fn sample(n: u64) -> Vec<Video> {
+    (0..n)
+        .map(|i| Video { path: format!("C:/v/Clip 2026-11-0{} 21-14-03.mp4", i + 1).into(), name: format!("Clip 2026-11-0{} 21-14-03.mp4", i + 1), thumb: format!("Clip {i}"), rec: i == 2, bytes: 152_000_000 * (i + 1), secs: 61.0 * (i as f64 + 1.0), date: 1_794_000_000 + i * 86_400, video: false, audio: 1 })
+        .collect()
+}
+
+/// Chaque apparence : un clic partout dans sa barre du haut et sa colonne de gauche, depuis l'accueil, doit
+/// mener à chaque grand onglet (Vidéos, Clip, Outils, Avancé…). Vérifie que la navigation de chaque thème
+/// reçoit bien ses clics (rien de dessiné par-dessus) à la taille minimale de la fenêtre.
+#[test]
+#[ignore = "long (3 min) : clique partout dans chaque thème"]
+fn every_theme_reaches_every_tab() {
+    let (w, h) = (1050.0f32, 600.0f32);
+    for (theme, _) in crate::front::THEMES {
+        let mut f = Front::new(&demo(), Arc::new(|| {}));
+        f.cfg.theme = theme.into();
+        f.admin_note_closed = true;
+        f.on(&Event::Videos(sample(3)));
+        let mut c = Canvas::new(w as u32, h as u32, 1.0);
+        let mut seen = std::collections::BTreeSet::new();
+        // Barre du haut (sous-onglets compris) et colonne de gauche ; depuis l'accueil, puis depuis Clip et
+        // Outils (sous-onglets de Réglages et d'Outils).
+        let pts: Vec<(f32, f32)> = (0..(w as i32 / 13)).flat_map(|x| (0..10).map(move |y| (x as f32 * 13.0 + 5.0, y as f32 * 13.0 + 5.0)))
+            .chain((0..17).flat_map(|x| (10..(h as i32 / 13)).map(move |y| (x as f32 * 13.0 + 5.0, y as f32 * 13.0 + 5.0))))
+            .collect();
+        for (from, at) in [Tab::Home, Tab::Clip, Tab::Tools].into_iter().flat_map(|t| pts.iter().map(move |p| (t, *p))) {
+            let mut st = UiState::default();
+            f.tab = from;
+            for i in [Input { mouse: at, ..Default::default() }, Input { mouse: at, down: true, pressed: true, ..Default::default() }, Input { mouse: at, released: true, ..Default::default() }] {
+                let mut ui = Ui { c: &mut c, i: &i, s: &mut st, now: std::time::Instant::now() };
+                f.frame(&mut ui);
+                ui.end();
+            }
+            f.out.clear();
+            (f.closing, f.fullscreen, f.home_play) = (None, false, false);
+            seen.insert(format!("{:?}", f.tab));
+        }
+        for want in ["Videos", "Clip", "Audio", "Tools", "Drivers", "Stats", "Advanced"] {
+            assert!(seen.contains(want), "thème {theme} : {want} inaccessible (atteints : {seen:?})");
+        }
+        println!("thème {theme} : {seen:?}");
+    }
+}
+
+/// Rendus de chaque apparence (onglets principaux, taille minimale, 125 %, REC, notification).
+#[test]
+#[ignore = "écrit des images dans CLIPPER_SHOTS"]
+fn every_theme() {
+    let none = Input { mouse: (-1.0, -1.0), ..Default::default() };
+    for (theme, _) in crate::front::THEMES {
+        let mut f = Front::new(&demo(), Arc::new(|| {}));
+        f.cfg.theme = theme.into();
+        f.on(&Event::Videos(sample(7)));
+        f.on(&Event::Driver { status: "update".into(), installed: "621.01".into(), latest: "626.14".into(), error: String::new() });
+        for (tab, name) in [(Tab::Home, "home"), (Tab::Videos, "videos"), (Tab::Clip, "clip"), (Tab::Audio, "audio"), (Tab::Tools, "tools"), (Tab::Advanced, "advanced"), (Tab::Drivers, "drivers"), (Tab::Stats, "stats")] {
+            f.tab = tab;
+            shot(&mut f, &format!("{theme}-{name}"), 1110, 690, 1.0, &none);
+        }
+        f.tab = Tab::Home;
+        f.recording = true;
+        f.on(&Event::Toast { kind: Toast::Clip, text: "Clip enregistré · 3 min 00 s".into(), path: Some(r"C:\v\Clip.mp4".into()) });
+        shot(&mut f, &format!("{theme}-home-min-rec"), 1050, 600, 1.0, &none);
+        f.recording = false;
+        f.toasts.clear();
+        f.tab = Tab::Videos;
+        shot(&mut f, &format!("{theme}-videos-125"), 1313, 750, 1.25, &none);
+        f.tab = Tab::Advanced;
+        shot(&mut f, &format!("{theme}-advanced-min"), 1050, 600, 1.0, &none);
+    }
 }
 
 /// Navigation en pilule flottante (calque) : un clic sur « Vidéos » change bien d'onglet, et le contenu

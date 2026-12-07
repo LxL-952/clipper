@@ -19,7 +19,7 @@ pub(crate) fn dur_words(s: u32) -> String {
 
 impl Front {
     /// Cadre d'une boîte en ligne (.inline) : à dessiner avant son contenu, hauteur connue.
-    fn inline_box(&self, ui: &mut Ui, q: R) {
+    pub(crate) fn inline_box(&self, ui: &mut Ui, q: R) {
         ui.c.rrect(q, 7.0, pal::BODY);
         ui.c.border(q, 7.0, 1.0, pal::LINE2);
     }
@@ -466,7 +466,8 @@ impl Front {
         }
         let clip = ui.scroll_begin(id("vgrid"), view);
         let (gx, gw) = (view.x + 22.0, view.w - 44.0 - 10.0);
-        let cols = (((gw + 14.0) / 174.0).floor() as usize).max(1);
+        // Barre latérale : cartes d'au moins 200 px, nom du clip et « date · taille » entiers.
+        let cols = (((gw + 14.0) / if self.cfg.theme == "v1" { 214.0 } else { 174.0 }).floor() as usize).max(1);
         let cw = (gw - 14.0 * (cols as f32 - 1.0)) / cols as f32;
         let th = (cw * 9.0 / 16.0).round();
         let ch = th + 6.0 + 18.0 + 6.0 + 17.0;

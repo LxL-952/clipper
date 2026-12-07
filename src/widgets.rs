@@ -243,7 +243,11 @@ impl<'a> Ui<'a> {
         let clicked = !st.disabled && self.click(wid, q);
         let hot = !st.disabled && self.hot(q);
         let q = if hot && self.held(wid) { r(q.x, q.y + 1.0, q.w, q.h) } else { q };
+        // OG : bouton principal en aplat orange, texte foncé (style d'avant la DA violette).
+        let og = st.kind == BtnKind::Primary && crate::gfx::og();
         let (bg, line, fg) = match (st.kind, hot) {
+            (BtnKind::Primary, false) if og => (pal::SIGNAL, pal::SIGNAL, pal::SIGNAL_INK),
+            (BtnKind::Primary, true) if og => (hex(0xff9150), hex(0xff9150), pal::SIGNAL_INK),
             (BtnKind::Normal, false) => (pal::RAISE, pal::LINE2, pal::TEXT),
             (BtnKind::Normal, true) => (pal::RAISE_H, pal::BTN_LINE_H, pal::TEXT),
             // Contour de la couleur d'accent sur un fond teinté (pas un aplat) : lisible aussi posé sur une image.
@@ -255,7 +259,7 @@ impl<'a> Ui<'a> {
             (BtnKind::Danger, true) => (hex(0x4a1d18), hex(0x86342a), hex(0xffc9c2)),
         };
         let o = if st.disabled { 0.45 } else { 1.0 };
-        let primary = st.kind == BtnKind::Primary;
+        let primary = st.kind == BtnKind::Primary && !og;
         if primary {
             self.c.rrect(q, 8.0, pal::PANEL.a(0.85 * o));
         }

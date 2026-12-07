@@ -3,7 +3,7 @@ use crate::config::Config;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -540,7 +540,9 @@ fn gfx_source(cfg: &Config, (w, h): (u32, u32), native: (u32, u32), fps: u32) ->
     let screen = gdi.as_deref().and_then(hmonitor).map_or(format!("monitor_idx={}", cfg.monitor), |m| format!("hmonitor={m}"));
     let hz = gdi.as_deref().and_then(gdi_mode).map_or(0, |(_, _, hz)| hz);
     let size = if (w, h) == native { String::new() } else { format!(":width={w}:height={h}:scale_mode=bicubic") };
-    format!("gfxcapture={screen}{size}:resize_mode=scale:max_framerate={}:capture_cursor=1:display_border=0,fps={fps}", wgc_max_rate(fps, hz))
+    // Débit du clip imposé en sortie (`-fps_mode cfr -r`, voir capture_args), pas par un filtre `fps` : ffmpeg
+    // compte alors les images répétées (`dup_frames`), ce qui révèle une capture affamée (watchdog::starved).
+    format!("gfxcapture={screen}{size}:resize_mode=scale:max_framerate={}:capture_cursor=1:display_border=0", wgc_max_rate(fps, hz))
 }
 
 /// Plafond d'images demandé à WGC. Windows jette toute image arrivée trop tôt après la précédente : avec un
@@ -672,6 +674,8 @@ pub fn seg_ext(encoder: &str) -> &'static str {
 
 pub fn buffer_args(cfg: &Config, native: (u32, u32), dir: &Path, start: u64, pipes: &[String]) -> Vec<String> {
     let mut a = capture_args(cfg, cfg.clip, native, pipes);
+    // Compteurs d'images (envoyées, répétées) chaque seconde sur la sortie standard : voir `progress`.
+    a.splice(0..0, ["-stats_period", "1", "-progress", "pipe:1"].map(String::from));
     let ext = seg_ext(&cfg.encoder);
     let format = if ext == "mkv" { "matroska" } else { "mpegts" };
     a.extend(["-f".into(), "segment".into(), "-segment_time".into(), SEG_SECS.to_string(), "-segment_format".into(), format.into()]);
@@ -724,6 +728,9 @@ fn capture_args(cfg: &Config, q: crate::config::Quality, native: (u32, u32), pip
     let kinds = crate::audio::tracks(cfg);
     a.extend(crate::audio::output_args(if kinds.len() == pipes.len() { &kinds } else { &[] }));
     a.extend(["-c:v".into(), cfg.encoder.clone()]);
+    if wgc {
+        a.extend(["-fps_mode".into(), "cfr".into(), "-r".into(), q.fps.to_string()]);
+    }
     a.extend(preset_args(&cfg.encoder, if profile == "quality" { cfg.quality.max(1.01) } else { cfg.quality }, profile).iter().map(|s| s.to_string()));
     // Couleurs déclarées BT.709 plage limitée (norme HD) : sans ces balises, certains lecteurs supposaient du
     // BT.601 et les teintes viraient légèrement.
@@ -899,7 +906,7 @@ impl Buffer {
             // Diagnostic (saccades signalées sur un seul PC) : source de capture écrite à chaque changement, et
             // bilan toutes les 10 min : relances de ffmpeg, secondes sans image (point de maintien forcé).
             let mut last_src = String::new();
-            let (mut nudged, mut bilan, mut spawns_at_bilan) = (0u32, std::time::Instant::now(), 1u64); // 1er lancement : pas une relance
+            let (mut nudged, mut held, mut bilan, mut spawns_at_bilan) = (0u32, 0u32, std::time::Instant::now(), 1u64); // 1er lancement : pas une relance
             // ffmpeg mort juste après son lancement (disque plein, écran indisponible…) : attente croissante
             // avant la relance (2, 4, 8, 16, 30 s). Avant : relancé toutes les 1,3 s sans fin, une ligne de
             // journal à chaque fois.
@@ -963,12 +970,16 @@ impl Buffer {
                 let spawned_at = std::time::Instant::now();
                 // Capture WGC : point de maintien sur l'écran capturé (voir keepalive.rs).
                 let wgc = args.iter().any(|a| a.starts_with("gfxcapture"));
-                match cmd.args(args).spawn() {
+                let counts = Arc::new([AtomicU64::new(0), AtomicU64::new(0)]);
+                match cmd.args(args).stdout(Stdio::piped()).spawn() {
                     Ok(mut ch) if s.load(Ordering::Relaxed) => {
                         let _ = ch.kill();
                         break;
                     }
-                    Ok(ch) => {
+                    Ok(mut ch) => {
+                        if let Some(out) = ch.stdout.take() {
+                            progress(out, counts.clone());
+                        }
                         CAPTURING.store(true, Ordering::Relaxed);
                         no_eco(&ch); // enregistrement continu : jamais ralenti par Windows
                         gpu_low(&ch); // mais servi après le jeu sur la carte graphique
@@ -987,6 +998,8 @@ impl Buffer {
                 let mut log_len = 0u64;
                 // Dernier relevé sur l'horloge du buffer : un pas de 250 ms qui dure plus de 5 s = sortie de veille.
                 let mut last = crate::timeline::now();
+                // Compteurs de `progress` au relevé précédent, et secondes avant le relevé sous le point forcé.
+                let (mut seen, mut check) = ((0u64, 0u64), 0u8);
                 loop {
                     // Quatre pas de 250 ms par seconde : les nouveaux segments sont datés au quart de seconde sur
                     // l'horloge du buffer, et une capture qui perd l'écran est relancée tout de suite.
@@ -1033,7 +1046,11 @@ impl Buffer {
                     // Windows) : une seconde sur deux chacune.
                     let (read_load, read_screen) = w.reads();
                     let segs = segments(&d);
+                    let now = (counts[0].load(Ordering::Relaxed), counts[1].load(Ordering::Relaxed));
+                    let sent = ((now.0.saturating_sub(seen.0)) as u32, (now.1.saturating_sub(seen.1)) as u32);
+                    seen = now;
                     let o = crate::watchdog::Obs {
+                        sent,
                         alive: c.lock().unwrap().as_mut().is_some_and(|ch| matches!(ch.try_wait(), Ok(None))),
                         newest: segs.last().map(|p| (seg_number(p), std::fs::metadata(p).map_or(0, |m| m.len()))),
                         fullscreen: crate::foreground::fullscreen_foreground(),
@@ -1054,10 +1071,22 @@ impl Buffer {
                     }
                     // WGC sans image depuis 2 s : point de maintien montré, même par-dessus un jeu plein écran.
                     crate::keepalive::force(step.nudge);
-                    nudged += u32::from(step.nudge);
+                    nudged += u32::from(step.nudge && !step.held);
+                    held += u32::from(step.held);
+                    // Capture affamée en plein écran (ex. résolution changée en pleine partie : seules ~1 image sur
+                    // 50 arrivaient, clip figé) : point gardé jusqu'à la sortie du jeu. Effet relevé 5 s après.
+                    if step.starved {
+                        crate::log(&format!("capture : {} vraie(s) image(s) sur {} en plein écran, point de maintien gardé", sent.0 - sent.1.min(sent.0), sent.0));
+                        check = 5;
+                    } else if check > 0 {
+                        check -= 1;
+                        if check == 0 {
+                            crate::log(&format!("capture : sous le point de maintien, {} vraie(s) image(s) sur {}", sent.0 - sent.1.min(sent.0), sent.0));
+                        }
+                    }
                     if bilan.elapsed() >= Duration::from_secs(600) {
-                        crate::log(&format!("capture : bilan 10 min : {} relance(s) de ffmpeg, {nudged} s sans image, mode {}", spawns - spawns_at_bilan, if LIGHT.load(Ordering::Relaxed) { "allégé" } else { "normal" }));
-                        (nudged, bilan, spawns_at_bilan) = (0, std::time::Instant::now(), spawns);
+                        crate::log(&format!("capture : bilan 10 min : {} relance(s) de ffmpeg, {nudged} s sans image, {held} s point gardé (capture affamée), mode {}", spawns - spawns_at_bilan, if LIGHT.load(Ordering::Relaxed) { "allégé" } else { "normal" }));
+                        (nudged, held, bilan, spawns_at_bilan) = (0, 0, std::time::Instant::now(), spawns);
                     }
                     use crate::watchdog::End;
                     match step.end {
@@ -1137,6 +1166,20 @@ impl Buffer {
         self.stop.store(true, Ordering::Relaxed);
         stop_child(&self.child);
     }
+}
+
+/// Lit les blocs `-progress` de ffmpeg : cumuls (images envoyées, images répétées faute de nouvelle image
+/// capturée). Un fil léger par lancement, fini avec ffmpeg (fin du tube).
+fn progress(out: std::process::ChildStdout, n: Arc<[AtomicU64; 2]>) {
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for l in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+            let (i, v) = if let Some(v) = l.strip_prefix("frame=") { (0, v) } else if let Some(v) = l.strip_prefix("dup_frames=") { (1, v) } else { continue };
+            if let Ok(v) = v.trim().parse() {
+                n[i].store(v, Ordering::Relaxed);
+            }
+        }
+    });
 }
 
 /// Arrête le ffmpeg de la capture (s'il tourne) et attend sa fin : le fichier du segment est alors fermé.
@@ -1703,7 +1746,7 @@ mod tests {
     fn wgc_source_has_no_border() {
         let cfg = Config::default();
         let native = gfx_source(&cfg, (1920, 1080), (1920, 1080), 60);
-        assert!(native.starts_with("gfxcapture=") && native.contains("display_border=0") && native.ends_with(",fps=60"), "{native}");
+        assert!(native.starts_with("gfxcapture=") && native.contains("display_border=0") && !native.contains("fps="), "débit imposé en sortie : {native}");
         assert!(!native.contains("width="), "taille native : aucun redimensionnement");
         let small = gfx_source(&cfg, (1280, 720), (1920, 1080), 60);
         assert!(small.contains("width=1280:height=720"), "{small}");

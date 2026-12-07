@@ -287,6 +287,26 @@ impl Front {
         }
     }
 
+    /// Apparence « Plein écran » : l'accueil remplit la fenêtre ; les autres onglets dans un grand panneau
+    /// flottant aux coins arrondis, sous les pilules du haut, dessinées ensuite (en calque).
+    pub fn v4_layout(&mut self, ui: &mut Ui, w: f32, h: f32) {
+        ui.s.foot = 8.0;
+        if self.tab == Tab::Home {
+            self.tab_home(ui, r(0.0, 0.0, w, h));
+        } else {
+            ui.c.rect(r(0.0, 0.0, w, h), pal::GROUND);
+            let panel = r(EDGE, TOP_H, w - 2.0 * EDGE, h - TOP_H - EDGE);
+            ui.c.shadow(panel, 16.0, 6.0, 18.0, pal::BLACK.a(0.35));
+            ui.c.rrect(panel, 16.0, pal::BODY);
+            let body = self.group_pills(ui, panel);
+            self.tab_body(ui, body);
+            ui.c.corners(panel, 16.0, pal::GROUND);
+            ui.c.border(panel, 16.0, 1.0, pal::LINE);
+        }
+        let pills = self.top_bar(ui, w);
+        self.drag_zone(ui, TOP_H, &pills);
+    }
+
     /// Accueil immersif : `full` est toute la fenêtre ; les pilules du haut sont dessinées par-dessus ensuite.
     pub fn tab_home(&mut self, ui: &mut Ui, full: R) {
         if self.vids.is_none() && !self.home_asked {
