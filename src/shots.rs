@@ -145,9 +145,26 @@ fn every_tab() {
     f.admin_note_closed = true;
     shot(&mut f, "home-off", 1110, 690, 1.0, &none);
     f.cfg.clipping = true;
+    // Taille minimale : REC en cours (pilule de droite la plus large), confirmation de suppression, liste vide.
+    f.recording = true;
+    shot(&mut f, "home-rec", 1050, 600, 1.0, &none);
+    f.recording = false;
+    f.v_sel = f.vids.as_ref().and_then(|l| l.first()).map(|v| v.path.clone());
+    f.del_box = true;
+    shot(&mut f, "home-del", 1050, 600, 1.0, &none);
+    f.del_box = false;
+    f.home_play = true;
+    shot(&mut f, "home-play", 1050, 600, 1.0, &none);
+    f.home_play = false;
+    let keep = f.vids.take();
+    f.vids = Some(vec![]);
+    shot(&mut f, "home-empty", 1050, 600, 1.0, &none);
+    f.vids = keep;
     f.tab = Tab::Drivers;
     f.on(&Event::Driver { status: "update".into(), installed: "621.01".into(), latest: "626.14".into(), error: String::new() });
     shot(&mut f, "drivers", 1110, 690, 1.0, &none);
+    f.tab = Tab::Home;
+    shot(&mut f, "home-drv", 1050, 600, 1.0, &none);
     f.tab = Tab::Tools;
     f.on(&Event::Clean(vec![
         CleanScan { id: "temp".into(), name: "Fichiers temporaires".into(), bytes: 1_840_000_000, files: 4213, admin: false, default: true, warn: String::new() },
@@ -437,21 +454,30 @@ fn player_stops_in_place_when_no_frame_decodes() {
     let _ = std::fs::remove_file(&f);
 }
 
-/// Le dock flotte sur le contenu (calque) : un clic sur « Vidéos » change bien d'onglet, et le contenu
-/// dessous ne reçoit pas ce clic.
+/// Navigation en pilule flottante (calque) : un clic sur « Vidéos » change bien d'onglet, et le contenu
+/// dessous (l'image de l'accueil, cliquable) ne reçoit pas ce clic.
 #[test]
 fn dock_click_changes_tab() {
-    let mut f = Front::new(&demo(), Arc::new(|| {}));
-    f.tab = Tab::Tools;
-    let mut c = Canvas::new(1110, 690, 1.0);
-    let mut st = UiState::default();
-    // Cellule « Vidéos » : dock de 5 x 80 px + filet 11 + marges 2 x 5, centré, à 8 px du bas.
-    let x = ((1110.0f32 - (5.0 * 80.0 + 11.0 + 10.0)) / 2.0).round() + 5.0 + 80.0 + 40.0;
-    let at = (x, 690.0 - 8.0 - 27.0);
-    for i in [Input { mouse: at, down: true, pressed: true, ..Default::default() }, Input { mouse: at, released: true, ..Default::default() }] {
-        let mut ui = Ui { c: &mut c, i: &i, s: &mut st, now: std::time::Instant::now() };
-        f.frame(&mut ui);
-        ui.end();
+    let vids = || -> Vec<Video> {
+        (0..3u64)
+            .map(|i| Video { path: format!("C:/v/Clip {i}.mp4").into(), name: format!("Clip {i}.mp4"), thumb: format!("Clip {i}"), rec: false, bytes: 1, secs: 60.0, date: 1_794_000_000, video: false, audio: 1 })
+            .collect()
+    };
+    for (from, w, h) in [(Tab::Tools, 1110.0f32, 690.0f32), (Tab::Home, 1110.0, 690.0), (Tab::Home, 1050.0, 600.0)] {
+        let mut f = Front::new(&demo(), Arc::new(|| {}));
+        f.on(&Event::Videos(vids()));
+        f.tab = from;
+        let mut c = Canvas::new(w as u32, h as u32, 1.0);
+        let mut st = UiState::default();
+        // Case « Vidéos » de la pilule de navigation, là où elle est dessinée.
+        let cell = f.nav_cells(w).1[1];
+        let at = (cell.cx(), cell.cy());
+        for i in [Input { mouse: at, ..Default::default() }, Input { mouse: at, down: true, pressed: true, ..Default::default() }, Input { mouse: at, released: true, ..Default::default() }] {
+            let mut ui = Ui { c: &mut c, i: &i, s: &mut st, now: std::time::Instant::now() };
+            f.frame(&mut ui);
+            ui.end();
+        }
+        assert_eq!(f.tab, Tab::Videos, "depuis {from:?} en {w}x{h}");
+        assert!(!f.home_play, "l'image de l'accueil a reçu le clic");
     }
-    assert_eq!(f.tab, Tab::Videos);
 }

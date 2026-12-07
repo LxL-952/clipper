@@ -700,23 +700,34 @@ impl Front {
             // Vidéo en grand écran : le lecteur occupe toute la fenêtre.
             self.player_view(ui, r(0.0, 0.0, w, h), 0.0);
         } else {
-            self.titlebar(ui, w);
-            // Corps jusqu'en bas : le dock flotte par-dessus (pas de bande vide pleine largeur), les zones
-            // défilantes gardent sa hauteur en dessous. Réglages et Outils commencent par leurs pilules.
-            ui.s.foot = crate::front_home::DOCK_H;
-            let body = self.group_pills(ui, r(1.0, crate::front_home::TOP_H, w - 2.0, h - crate::front_home::TOP_H - 1.0));
+            // Accueil : l'image du dernier clip remplit la fenêtre. Autres onglets : un grand panneau flottant
+            // aux coins arrondis sur le fond, sous les pilules du haut, dessinées ensuite (en calque).
+            let edge = crate::front_home::EDGE;
+            ui.s.foot = 8.0;
             self.sub_on = None; // chaque onglet déclare ses sous-onglets en se dessinant
-            match self.tab {
-                Tab::Home => self.tab_home(ui, body),
-                Tab::Clip => self.tab_clip(ui, body),
-                Tab::Audio => self.tab_audio(ui, body),
-                Tab::Videos => self.tab_videos(ui, body),
-                Tab::Drivers => self.tab_drivers(ui, body),
-                Tab::Tools => self.tab_tools(ui, body),
-                Tab::Stats => self.tab_stats(ui, body),
-                Tab::Advanced => self.tab_advanced(ui, body),
+            if self.tab == Tab::Home {
+                self.tab_home(ui, r(0.0, 0.0, w, h));
+            } else {
+                ui.c.rect(r(0.0, 0.0, w, h), pal::GROUND);
+                let top = crate::front_home::TOP_H;
+                let panel = r(edge, top, w - 2.0 * edge, h - top - edge);
+                ui.c.shadow(panel, 16.0, 6.0, 18.0, pal::BLACK.a(0.35));
+                ui.c.rrect(panel, 16.0, pal::BODY);
+                let body = self.group_pills(ui, panel);
+                match self.tab {
+                    Tab::Home => {}
+                    Tab::Clip => self.tab_clip(ui, body),
+                    Tab::Audio => self.tab_audio(ui, body),
+                    Tab::Videos => self.tab_videos(ui, body),
+                    Tab::Drivers => self.tab_drivers(ui, body),
+                    Tab::Tools => self.tab_tools(ui, body),
+                    Tab::Stats => self.tab_stats(ui, body),
+                    Tab::Advanced => self.tab_advanced(ui, body),
+                }
+                ui.c.corners(panel, 16.0, pal::GROUND);
+                ui.c.border(panel, 16.0, 1.0, pal::LINE);
             }
-            self.dock(ui, w, h);
+            self.titlebar(ui, w);
             self.overlays(ui, w, h);
             ui.popups();
             ui.c.border(r(0.0, 0.0, w, h), 0.0, 1.0, hex(0x35304c));
@@ -868,11 +879,11 @@ impl Front {
 
     fn titlebar(&mut self, ui: &mut Ui, w: f32) {
         // Logo, état, jeu, Clip, REC, boutons de fenêtre : voir front_home.rs.
-        self.top_bar(ui, w);
+        let pills = self.top_bar(ui, w);
         // (Nouvelle version : plus de bandeau ici, voir `update_page`.)
         // Glisser la fenêtre : appui dans la barre de titre, hors de tout contrôle. Double-clic : agrandir /
         // restaurer, comme une fenêtre de Windows.
-        if ui.i.pressed && ui.s.active == 0 && ui.i.mouse.1 < crate::front_home::TOP_H && ui.i.mouse.1 >= 0.0 && ui.s.popup.is_none() && self.intro.is_none() {
+        if ui.i.pressed && ui.s.active == 0 && ui.i.mouse.1 < crate::front_home::TOP_H && ui.i.mouse.1 >= 0.0 && !pills.iter().any(|q| q.has(ui.i.mouse)) && ui.s.popup.is_none() && self.intro.is_none() {
             if ui.i.dbl {
                 self.toggle_max();
             } else {
@@ -894,8 +905,8 @@ impl Front {
         }
         // (Pas en administrateur : bandeau de l'accueil, voir front_home.rs.)
         // bandeau des réglages
-        // Au-dessus du dock (avant : collées en bas, elles le recouvraient en fenêtre étroite).
-        let mut bottom = h - crate::front_home::DOCK_H - 4.0;
+        // En bas à droite, dans le coin du panneau flottant.
+        let mut bottom = h - crate::front_home::EDGE - 8.0;
         if let Some((t, hint, _)) = self.save_msg.clone() {
             let bw = (28.0 + text_w(&t, F::s(13.0, 600)).max(text_w(&hint, F::s(12.0, 400)))).ceil();
             let q = r(w - 16.0 - bw, bottom - 54.0, bw, 54.0);

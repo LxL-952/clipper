@@ -92,7 +92,7 @@ pub struct UiState {
     /// Glissement de la barre de défilement : (zone, écart souris / haut du curseur).
     drag_scroll: Option<(u64, f32)>,
     in_overlay: bool,
-    /// Place sous le contenu des zones défilantes : le dock flottant passe par-dessus sans rien cacher.
+    /// Place sous le contenu des zones défilantes (petite marge sous le dernier élément).
     pub foot: f32,
 }
 

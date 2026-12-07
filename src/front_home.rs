@@ -1,14 +1,19 @@
-//! Barre du haut (état, jeu, Clip, REC), dock de navigation en bas, sous-onglets en pilules, et l'onglet
-//! « Accueil » : le dernier clip en grand, les raccourcis, les clips suivants.
+//! Variante « aperçu plein écran » : pilules flottantes en verre sombre en haut (état, navigation, Clip /
+//! REC / fenêtre), sous-onglets en pilules en haut du panneau flottant, et l'onglet « Accueil » : le dernier
+//! clip en fond bord à bord, son titre et ses actions en bas à gauche, les clips suivants en îlot.
 use crate::cmd::{Cmd, VideoAct};
 use crate::front::{Front, Tab, bytes, dur, when};
 use crate::front_b::dur_words;
 use crate::gfx::{Col, F, R, hex, md, pal, r, scene, text_w};
 use crate::widgets::{Btn, Ui, id, idn};
 
-/// Hauteur de la barre du haut, et place gardée en bas pour le dock.
-pub const TOP_H: f32 = 56.0;
-pub const DOCK_H: f32 = 64.0;
+/// Hauteur de la zone des pilules du haut (zone de glisser de la fenêtre), et marge des cadres flottants.
+pub const TOP_H: f32 = 62.0;
+pub const EDGE: f32 = 10.0;
+/// Pilules du haut : position et hauteur.
+const PY: f32 = 11.0;
+const PH: f32 = 40.0;
+const NAV_F: F = F::s(13.0, 600);
 
 /// « les 3 dernières minutes », « la dernière minute », « les 45 dernières secondes ».
 fn last_words(s: u32) -> String {
@@ -20,7 +25,7 @@ fn last_words(s: u32) -> String {
     }
 }
 
-/// Entrées du dock : onglet, libellé, icône, sous-onglets (pilules en haut de l'onglet).
+/// Entrées de la navigation : onglet, libellé, icône, sous-onglets (pilules en haut du panneau).
 const NAV: [(Tab, &str, &str, &[(Tab, &str)]); 5] = [
     (Tab::Home, "Accueil", "home", &[]),
     (Tab::Videos, "Vidéos", "video", &[]),
@@ -33,30 +38,11 @@ fn group(t: Tab) -> Option<usize> {
     NAV.iter().position(|(tab, _, _, subs)| *tab == t || subs.iter().any(|(s, _)| *s == t))
 }
 
-/// Touches d'un raccourci (« Ctrl+Suppr ») dessinées en capuchons, alignées à droite sur `right`.
-/// Renvoie le x de gauche.
-fn keycaps(ui: &mut Ui, right: f32, cy: f32, k: &str) -> f32 {
-    let f = F::m(11.5, 600);
-    let parts: Vec<&str> = k.split('+').collect();
-    let widths: Vec<f32> = parts.iter().map(|p| text_w(p, f) + 10.0).collect();
-    let mut kx = right - widths.iter().sum::<f32>() - 3.0 * (parts.len() as f32 - 1.0);
-    let left = kx;
-    for (part, pw) in parts.iter().zip(widths) {
-        let cap = r(kx, cy - 10.0, pw, 20.0);
-        ui.c.rrect(r(cap.x, cap.y + 1.0, cap.w, cap.h), 5.0, pal::LINE2);
-        ui.c.rrect(cap, 5.0, pal::RAISE);
-        ui.c.text_in(cap, 0, part, f, pal::TEXT);
-        kx += pw + 3.0;
-    }
-    left
-}
-
-/// Pilule d'information de la barre du haut.
-fn pill(ui: &mut Ui, x: f32, y: f32, h: f32, w: f32) -> R {
-    let q = r(x, y, w, h);
-    ui.c.rrect(q, h / 2.0, pal::PANEL);
-    ui.c.border(q, h / 2.0, 1.0, pal::LINE);
-    q
+/// Cadre en verre sombre (pilules, cartes posées sur l'image).
+fn glass(ui: &mut Ui, q: R, rad: f32) {
+    ui.c.shadow(q, rad, 6.0, 16.0, pal::BLACK.a(0.4));
+    ui.c.rrect(q, rad, pal::PANEL.a(0.88));
+    ui.c.border(q, rad, 1.0, pal::LINE);
 }
 
 /// Fond sombre dégradé en bas d'une image : le texte posé dessus reste net quelle que soit l'image.
@@ -66,145 +52,201 @@ fn scrim(ui: &mut Ui, q: R, from: f32, rad: f32) {
 }
 
 impl Front {
-    /// Barre du haut : logo, état de la capture, dernier jeu ; à droite Clip, REC et les boutons de fenêtre.
-    pub fn top_bar(&mut self, ui: &mut Ui, w: f32) {
-        let (y, h) = (13.0, 30.0);
-        crate::gfx::logo(ui.c, 18.0, 18.0, 20.0, 1.0, tiny_skia::Transform::identity());
-        let mut x = 46.0 + ui.c.text(46.0, 0.0, TOP_H, "Clipper", F::s(15.5, 700).ls(-0.02), pal::TEXT) + 16.0;
-        // État : prêt / REC / pause, et ce qui est gardé.
-        let (led, state, rest) = if self.recording {
+    /// État de la capture : pastille, mot, détail.
+    fn status(&self) -> (Col, String, String) {
+        if self.recording {
             let s = self.rec_t0.elapsed().as_secs();
-            self.wake_in(std::time::Duration::from_secs(1));
             (pal::REC, "REC".to_string(), format!("{:02}:{:02}", s / 60, s % 60))
         } else if self.cfg.clipping {
             (pal::OK, "Prêt".to_string(), format!("{} s gardées · {}p{}", self.cfg.buffer_secs, self.cfg.clip.height, self.cfg.clip.fps))
         } else {
             (pal::OFF, "En pause".to_string(), "rien n'est enregistré".to_string())
-        };
+        }
+    }
+
+    /// Libellés et largeurs de Clip et REC (REC absent en pause).
+    fn top_btns(&self) -> ((&'static str, &'static str, f32), Option<(&'static str, f32)>) {
+        let (label, icon) = if self.cfg.clipping { ("Clip", "b-clip") } else { ("Activer", "check") };
+        let clip = (label, icon, Ui::btn_w(label, true, Btn::P) + 6.0);
+        let rec = self.cfg.clipping.then(|| {
+            let t = if self.recording { "Arrêter le REC" } else { "REC" };
+            (t, Ui::btn_w(t, true, Btn::N))
+        });
+        (clip, rec)
+    }
+
+    /// Pilule de droite : Clip, REC, puis réduire / agrandir / fermer.
+    fn right_pill(&self, w: f32) -> R {
+        let ((_, _, cw), rec) = self.top_btns();
+        let inner = cw + rec.map_or(0.0, |(_, rw)| 6.0 + rw) + 13.0 + 3.0 * 34.0 + 2.0 * 2.0;
+        let pw = 4.0 + inner + 4.0;
+        r(w - EDGE - pw, PY, pw, PH)
+    }
+
+    /// Largeur minimale de la pilule d'état (logo, pastille, mot).
+    fn left_min(&self) -> f32 {
+        let (_, state, _) = self.status();
+        14.0 + 20.0 + 12.0 + 16.0 + text_w(&state, F::s(12.5, 650)) + 16.0
+    }
+
+    /// Pilule de navigation et ses cases : au centre de la fenêtre si la place le permet, sinon entre la
+    /// pilule d'état et celle de droite.
+    pub(crate) fn nav_cells(&self, w: f32) -> (R, Vec<R>) {
+        let ws: Vec<f32> = NAV.iter().map(|(_, label, _, _)| 12.0 + 16.0 + 7.0 + text_w(label, NAV_F) + 14.0).collect();
+        let nw = 4.0 + ws.iter().sum::<f32>() + 4.0;
+        let (lo, hi) = (EDGE + self.left_min() + 12.0, self.right_pill(w).x - 12.0);
+        let mut x = ((w - nw) / 2.0).round();
+        if x + nw > hi {
+            x = (hi - nw).round();
+        }
+        x = x.max(lo);
+        let q = r(x, PY, nw, PH);
+        let mut cx = q.x + 4.0;
+        let cells = ws
+            .iter()
+            .map(|cw| {
+                let c = r(cx, q.y + 4.0, *cw, PH - 8.0);
+                cx += cw;
+                c
+            })
+            .collect();
+        (q, cells)
+    }
+
+    /// Pilules flottantes du haut, dessinées en calque. Renvoie leurs cadres (hors zone de glisser).
+    pub fn top_bar(&mut self, ui: &mut Ui, w: f32) -> Vec<R> {
+        if self.recording {
+            self.wake_in(std::time::Duration::from_secs(1));
+        }
+        let (nav, cells) = self.nav_cells(w);
+        let right = self.right_pill(w);
+        let (led, state, rest) = self.status();
         let (fb, fr) = (F::s(12.5, 650), F::s(12.5, 400));
-        let pw = 30.0 + text_w(&state, fb) + 7.0 + text_w(&rest, fr) + 14.0;
-        let q = pill(ui, x, y, h, pw);
-        ui.c.circle(q.x + 15.0, q.cy(), 7.0, led.a(0.18));
-        ui.led(q.x + 15.0, q.cy(), 8.0, led);
-        let tx = q.x + 27.0 + ui.c.text(q.x + 27.0, q.y, h, &state, fb, pal::TEXT) + 7.0;
-        ui.c.text(tx, q.y, h, &rest, fr, pal::TEXT3);
-        x = q.right() + 8.0;
-        // Dernier jeu clippé, avec l'icône de son exe.
+        // Pilule d'état : le détail seulement s'il tient en entier, puis le dernier jeu clippé s'il reste la place.
+        let min = self.left_min();
+        let full = min + 8.0 + text_w(&rest, fr);
+        let room = nav.x - 12.0 - EDGE;
+        let show_rest = full <= room;
         let ip = (18.0 * ui.c.s).round() as u32;
         if self.game.as_ref().is_none_or(|(p, _)| *p != ip) {
             self.game = Some((ip, crate::gameicon::load(ip, pal::PANEL)));
         }
-        if let Some((_, Some((name, icon)))) = &self.game {
-            let nw = text_w(name, fb).min(180.0);
-            let q = pill(ui, x, y, h, 12.0 + 18.0 + 8.0 + nw + 14.0);
-            let iq = r(q.x + 12.0, q.y + 6.0, 18.0, 18.0);
-            match icon {
-                Some(img) => {
-                    ui.c.blit(img.data(), img.width(), img.height(), iq.x, iq.y);
-                    ui.c.corners(iq, 4.0, pal::PANEL);
+        let game = match &self.game {
+            Some((_, Some((name, icon)))) if show_rest => {
+                let gw = 17.0 + 18.0 + 8.0 + text_w(name, fb).min(160.0);
+                (full + gw <= room).then(|| (name.clone(), icon.clone(), gw))
+            }
+            _ => None,
+        };
+        let lw = if show_rest { full + game.as_ref().map_or(0.0, |g| g.2) } else { min.min(room) };
+        let left = r(EDGE, PY, lw, PH);
+        for q in [left, nav, right] {
+            ui.cover(q);
+        }
+        let free = ui.s.popup.is_none();
+        let (cur, drv) = (group(self.tab), self.drv.status == "update");
+        ui.overlay(|ui| {
+            // ---------- état ----------
+            glass(ui, left, PH / 2.0);
+            crate::gfx::logo(ui.c, left.x + 14.0, left.y + 10.0, 20.0, 1.0, tiny_skia::Transform::identity());
+            let lx = left.x + 14.0 + 20.0 + 12.0;
+            ui.c.circle(lx + 7.0, left.cy(), 7.0, led.a(0.18));
+            ui.led(lx + 7.0, left.cy(), 8.0, led);
+            let tx = lx + 16.0 + ui.c.text(lx + 16.0, left.y, PH, &state, fb, pal::TEXT) + 8.0;
+            if show_rest {
+                let gx = tx + ui.c.text(tx, left.y, PH, &rest, fr, pal::TEXT3) + 8.0;
+                if let Some((name, icon, gw)) = &game {
+                    ui.c.rect(r(gx, left.y + 12.0, 1.0, PH - 24.0), pal::LINE);
+                    let iq = r(gx + 9.0, left.cy() - 9.0, 18.0, 18.0);
+                    match icon {
+                        Some(img) => {
+                            ui.c.blit(img.data(), img.width(), img.height(), iq.x, iq.y);
+                            ui.c.corners(iq, 4.0, pal::PANEL);
+                        }
+                        None => ui.c.icon("b-clip", iq.x + 1.0, iq.y + 1.0, 16.0, pal::TEXT3),
+                    }
+                    ui.c.text_cut(iq.right() + 8.0, left.y, PH, gw - 35.0, name, fb, pal::TEXT);
                 }
-                None => ui.c.icon("b-clip", iq.x + 1.0, iq.y + 1.0, 16.0, pal::TEXT3),
             }
-            ui.c.text_cut(iq.right() + 8.0, q.y, h, nw, name, fb, pal::TEXT);
-        }
 
-        // À droite, de droite à gauche : fermer, agrandir, réduire, puis REC et Clip.
-        let mut rx = w - 1.0 - 8.0 - 36.0;
-        let wy = (TOP_H - 32.0) / 2.0;
-        let q = r(rx, wy, 36.0, 32.0);
-        if ui.wbtn(id("wClose"), q, "x", true) && self.closing.is_none() {
-            self.flush();
-            self.player.pause();
-            self.closing = Some(ui.now);
-        }
-        self.tooltip(ui, id("wClose"), q, "Fermer");
-        rx -= 4.0 + 36.0;
-        let q = r(rx, wy, 36.0, 32.0);
-        if ui.wbtn(id("wMax"), q, if self.maximized { "restore" } else { "max" }, false) {
-            self.toggle_max();
-        }
-        self.tooltip(ui, id("wMax"), q, if self.maximized { "Restaurer (F11)" } else { "Agrandir (F11)" });
-        rx -= 4.0 + 36.0;
-        let q = r(rx, wy, 36.0, 32.0);
-        if ui.wbtn(id("wMin"), q, "min", false) {
-            self.send(Cmd::Minimize);
-        }
-        self.tooltip(ui, id("wMin"), q, "Réduire");
-        rx -= 16.0;
-        if self.cfg.clipping {
-            let rec = if self.recording { "Arrêter le REC" } else { "REC" };
-            let bw = Ui::btn_w(rec, true, Btn::N);
-            rx -= bw;
-            let q = r(rx, wy, bw, 32.0);
-            if ui.btn(id("top-rec"), q, rec, Some("rec"), if self.recording { Btn::D } else { Btn::N }) {
-                self.send(Cmd::Rec);
-            }
-            let tip = format!("Enregistre toute une partie ({})", self.hk[1].clone().unwrap_or_default());
-            self.tooltip(ui, id("top-rec"), q, &tip);
-            rx -= 8.0;
-        }
-        let (label, icon) = if self.cfg.clipping { ("Clip", "b-clip") } else { ("Activer", "check") };
-        let bw = Ui::btn_w(label, true, Btn::P) + 6.0;
-        rx -= bw;
-        let q = r(rx, wy, bw, 32.0);
-        if ui.btn(id("top-clip"), q, label, Some(icon), Btn::P) {
-            if self.cfg.clipping {
-                self.send(Cmd::Clip);
-            } else {
-                self.set("clipping", serde_json::json!(true));
-            }
-        }
-        let tip = if self.cfg.clipping { format!("Garde {} ({})", last_words(self.cfg.buffer_secs), self.hk[0].clone().unwrap_or_default()) } else { "Reprendre l'enregistrement en continu".into() };
-        self.tooltip(ui, id("top-clip"), q, &tip);
-    }
-
-    /// Dock de navigation : îlot flottant centré en bas, posé sur le contenu.
-    pub fn dock(&mut self, ui: &mut Ui, w: f32, h: f32) {
-        let (cw, ch, pad, sep) = (80.0, 44.0, 5.0, 11.0);
-        // Un filet avant Réglages : contenu (Accueil, Vidéos) d'un côté, réglages et outils de l'autre.
-        let dw = NAV.len() as f32 * cw + sep + 2.0 * pad;
-        let q = r(((w - dw) / 2.0).round(), h - 8.0 - ch - 2.0 * pad, dw, ch + 2.0 * pad);
-        ui.c.shadow(q, 16.0, 6.0, 16.0, pal::BLACK.a(0.45));
-        ui.c.rrect(q, 16.0, pal::PANEL);
-        ui.c.border(q, 16.0, 1.0, pal::LINE);
-        // Ce qui est sous le dock ne réagit pas à la souris ; le dock, dessiné en calque, si (sauf liste ouverte).
-        ui.cover(q);
-        let (cur, free, drv) = (group(self.tab), ui.s.popup.is_none(), self.drv.status == "update");
-        let pick = ui.overlay(|ui| {
-            let (mut cx, mut pick) = (q.x + pad, None);
-            for (i, (tab, label, icon, _)) in NAV.iter().enumerate() {
-                if i == 2 {
-                    ui.c.rect(r(cx + 5.0, q.y + 14.0, 1.0, q.h - 28.0), pal::LINE);
-                    cx += sep;
-                }
-                let cell = r(cx, q.y + pad, cw, ch);
+            // ---------- navigation ----------
+            glass(ui, nav, PH / 2.0);
+            let mut pick = None;
+            for (i, ((tab, label, icon, _), cell)) in NAV.iter().zip(&cells).enumerate() {
                 let on = cur == Some(i);
-                let hot = free && ui.hot(cell);
-                if free && ui.click(idn("dock", i), cell) {
+                let hot = free && ui.hot(*cell);
+                if free && ui.click(idn("nav", i), *cell) {
                     pick = Some(*tab);
                 }
                 if on || hot {
-                    ui.c.rrect(cell, 12.0, if on { pal::RAISE } else { pal::RAISE.a(0.5) });
+                    ui.c.rrect(*cell, cell.h / 2.0, if on { pal::RAISE } else { pal::RAISE.a(0.5) });
                 }
                 let fg = if on { pal::TEXT } else if hot { pal::TEXT2 } else { pal::TEXT3 };
-                ui.c.icon(icon, cell.cx() - 9.0, cell.y + 5.0, 18.0, if on { pal::SIGNAL } else { fg });
-                ui.c.text_in(r(cell.x, cell.y + 24.0, cell.w, 18.0), 0, label, F::s(11.5, if on { 600 } else { 500 }), fg);
+                ui.c.icon(icon, cell.x + 12.0, cell.cy() - 8.0, 16.0, if on { pal::SIGNAL } else { fg });
+                ui.c.text(cell.x + 12.0 + 16.0 + 7.0, cell.y, cell.h, label, NAV_F.wt(if on { 650 } else { 550 }), fg);
                 if *tab == Tab::Tools && drv {
-                    ui.led(cell.cx() + 13.0, cell.y + 7.0, 7.0, pal::WARN);
+                    ui.led(cell.x + 26.0, cell.y + 7.0, 7.0, pal::WARN);
                 }
-                cx += cw;
             }
-            pick
+            if let Some(t) = pick {
+                self.select_tab(t);
+            }
+
+            // ---------- Clip, REC, fenêtre ----------
+            glass(ui, right, PH / 2.0);
+            let ((label, icon, cw), rec) = self.top_btns();
+            let (y, bh) = (right.y + 4.0, PH - 8.0);
+            let mut x = right.x + 4.0;
+            let q = r(x, y, cw, bh);
+            if ui.btn(id("top-clip"), q, label, Some(icon), Btn::P) && free {
+                if self.cfg.clipping {
+                    self.send(Cmd::Clip);
+                } else {
+                    self.set("clipping", serde_json::json!(true));
+                }
+            }
+            let tip = if self.cfg.clipping { format!("Garde {} ({})", last_words(self.cfg.buffer_secs), self.hk[0].clone().unwrap_or_default()) } else { "Reprendre l'enregistrement en continu".into() };
+            self.tooltip(ui, id("top-clip"), q, &tip);
+            x += cw;
+            if let Some((t, rw)) = rec {
+                x += 6.0;
+                let q = r(x, y, rw, bh);
+                if ui.btn(id("top-rec"), q, t, Some("rec"), if self.recording { Btn::D } else { Btn::N }) && free {
+                    self.send(Cmd::Rec);
+                }
+                let tip = format!("Enregistre toute une partie ({})", self.hk[1].clone().unwrap_or_default());
+                self.tooltip(ui, id("top-rec"), q, &tip);
+                x += rw;
+            }
+            ui.c.rect(r(x + 6.0, right.y + 11.0, 1.0, PH - 22.0), pal::LINE);
+            x += 13.0;
+            let q = r(x, y, 34.0, bh);
+            if ui.wbtn(id("wMin"), q, "min", false) && free {
+                self.send(Cmd::Minimize);
+            }
+            self.tooltip(ui, id("wMin"), q, "Réduire");
+            x += 36.0;
+            let q = r(x, y, 34.0, bh);
+            if ui.wbtn(id("wMax"), q, if self.maximized { "restore" } else { "max" }, false) && free {
+                self.toggle_max();
+            }
+            self.tooltip(ui, id("wMax"), q, if self.maximized { "Restaurer (F11)" } else { "Agrandir (F11)" });
+            x += 36.0;
+            let q = r(x, y, 34.0, bh);
+            if ui.wbtn(id("wClose"), q, "x", true) && free && self.closing.is_none() {
+                self.flush();
+                self.player.pause();
+                self.closing = Some(ui.now);
+            }
+            self.tooltip(ui, id("wClose"), q, "Fermer");
         });
-        if let Some(t) = pick {
-            self.select_tab(t);
-        }
+        vec![left, nav, right]
     }
 
-    /// Sous-onglets en pilules (Réglages, Outils) en haut du corps. Renvoie le corps restant.
+    /// Sous-onglets en pilules (Réglages, Outils) en haut du panneau. Renvoie le corps restant.
     pub fn group_pills(&mut self, ui: &mut Ui, body: R) -> R {
         let Some(subs) = group(self.tab).map(|g| NAV[g].3).filter(|s| !s.is_empty()) else { return body };
-        let (mut x, y, h) = (body.x + 20.0, body.y + 6.0, 32.0);
+        let (mut x, y, h) = (body.x + 14.0, body.y + 12.0, 32.0);
         let f = F::s(13.0, 600);
         let mut pick = None;
         for (i, (t, label)) in subs.iter().enumerate() {
@@ -228,8 +270,8 @@ impl Front {
         if let Some(t) = pick {
             self.select_tab(t);
         }
-        // 8 px sous les pilules : le haut des panneaux ne les touche plus.
-        r(body.x, y + h + 8.0, body.w, body.bottom() - y - h - 8.0)
+        // 10 px sous les pilules : le haut des colonnes ne les touche pas.
+        r(body.x, y + h + 10.0, body.w, body.bottom() - y - h - 10.0)
     }
 
     /// Miniature d'un clip dans `q` (image ou scène de repli), coins arrondis sur `bg`.
@@ -244,25 +286,61 @@ impl Front {
         }
     }
 
-    pub fn tab_home(&mut self, ui: &mut Ui, body: R) {
-        // Accueil sans défilement : tout tient au-dessus du dock.
-        let body = r(body.x, body.y, body.w, body.h - DOCK_H);
+    /// Accueil immersif : `full` est toute la fenêtre ; les pilules du haut sont dessinées par-dessus ensuite.
+    pub fn tab_home(&mut self, ui: &mut Ui, full: R) {
         if self.vids.is_none() && !self.home_asked {
             self.home_asked = true;
             self.send(Cmd::Videos);
         }
-        let (x, w) = (body.x + 20.0, body.w - 40.0);
-        let mut y = body.y + 6.0;
-        let bottom = body.bottom() - 4.0;
+        let (w, h) = (full.w, full.h);
+        let list: Vec<(std::path::PathBuf, String, String, bool, f64, u64, u64)> =
+            self.vids.as_ref().map_or(vec![], |l| l.iter().take(5).map(|v| (v.path.clone(), v.stem.clone(), v.name.clone(), v.rec, v.secs, v.date, v.bytes)).collect());
+        let key = self.hk[0].clone().unwrap_or_else(|| "Alt+X".into());
 
-        // Pas en administrateur : une ligne, qui ne cache rien. La croix la masque jusqu'au prochain lancement.
+        // Clip lu jusqu'au bout : retour à l'aperçu de base.
+        let t = &self.player.t;
+        if self.home_play && !t.playing && t.dur > 0.0 && self.player.pos() >= t.dur - 0.1 {
+            self.home_play = false;
+        }
+        let playing = if self.home_play { self.v_sel.clone().filter(|p| list.iter().any(|v| &v.0 == p)) } else { None };
+
+        // ---------- fond : le dernier clip bord à bord, sous un voile ----------
+        ui.c.rect(full, pal::GROUND);
+        if let Some((_, stem, ..)) = list.first() {
+            let stem = stem.clone();
+            self.tile(ui, full, &stem, 0.0, pal::GROUND);
+            ui.c.grad(r(0.0, 0.0, w, 140.0), 0.0, true, &[(0.0, Col(10, 9, 18, 200)), (1.0, Col(10, 9, 18, 0))]);
+            scrim(ui, full, 0.35, 0.0);
+            if playing.is_some() {
+                ui.c.rect(full, Col(10, 9, 18, 170));
+            }
+        }
+
+        // ---------- pilote à jour, en haut à droite sous les pilules ----------
+        let mut y = TOP_H;
+        let mut right = w - EDGE;
+        if let Some(v) = (self.drv.status == "update").then(|| self.drv.latest.clone()) {
+            let t = format!("Pilote {v} disponible");
+            let q = r(right - (26.0 + text_w(&t, F::s(12.5, 600)) + 34.0), y, 26.0 + text_w(&t, F::s(12.5, 600)) + 34.0, 34.0);
+            let hot = ui.hot(q);
+            glass(ui, q, 17.0);
+            if hot {
+                ui.c.rrect(q, 17.0, pal::WARN.a(0.12));
+            }
+            ui.led(q.x + 15.0, q.cy(), 7.0, pal::WARN);
+            ui.c.text(q.x + 26.0, q.y, q.h, &t, F::s(12.5, 600), pal::TEXT);
+            ui.c.icon("chev", q.right() - 26.0, q.y + 10.0, 14.0, pal::TEXT3);
+            if ui.click(id("home-drv"), q) {
+                self.select_tab(Tab::Drivers);
+            }
+            right = q.x - 10.0;
+        }
+
+        // Pas en administrateur : une bande en verre sous les pilules. La croix la masque jusqu'au prochain lancement.
+        let mut admin = None;
         if !self.elevated && !self.admin_note_closed {
             let on = self.cfg.admin_mode;
             let label = if on { "Relancer en administrateur" } else { "Activer" };
-            let q = r(x, y, w, 38.0);
-            ui.c.rrect(q, 10.0, pal::WARN.a(0.07));
-            ui.c.border(q, 10.0, 1.0, pal::WARN.a(0.28));
-            ui.c.icon("lock", q.x + 12.0, q.y + 11.0, 16.0, pal::WARN);
             let text = if on {
                 "**Pas en administrateur :** Clipper n'a pas pu s'élever, le compteur FPS en jeu reste vide."
             } else {
@@ -270,177 +348,139 @@ impl Front {
             };
             let bw = Ui::btn_w(label, false, Btn::N);
             let sp = md(text, F::s(12.5, 400), pal::TEXT3, 600, pal::TEXT);
-            ui.c.para(q.x + 38.0, q.y + 10.0, q.w - 38.0 - bw - 54.0, 18.0, &sp, true);
-            let busy = self.admin_busy;
-            let go = ui.btn(id("adm-go"), r(q.right() - 40.0 - bw, q.y + 5.0, bw, 28.0), label, None, Btn::N.off(busy));
-            let close = ui.wbtn(id("adm-x"), r(q.right() - 34.0, q.y + 5.0, 28.0, 28.0), "x", false);
-            if close {
-                self.admin_note_closed = true;
-            } else if go && on {
-                self.send(Cmd::RelaunchAdmin);
-            } else if go {
-                self.admin_busy = true;
-                self.send(Cmd::AdminMode(true));
-            }
-            y += 38.0 + 12.0;
+            let tw_need = text_w(text.replace("**", "").as_str(), F::s(12.5, 450)) + 8.0;
+            let qw = (38.0 + tw_need + 16.0 + bw + 40.0).min(right - EDGE);
+            let tw = qw - 38.0 - bw - 54.0;
+            let th = ui.c.para(0.0, 0.0, tw, 18.0, &sp, false);
+            let qh = (th + 20.0).max(40.0);
+            let q = r(EDGE, y, qw, qh);
+            glass(ui, q, 12.0);
+            ui.c.rrect(q, 12.0, pal::WARN.a(0.06));
+            ui.c.icon("lock", q.x + 13.0, q.cy() - 8.0, 16.0, pal::WARN);
+            ui.c.para(q.x + 38.0, q.y + (qh - th) / 2.0, tw, 18.0, &sp, true);
+            admin = Some((q, label, on, bw));
+            y += qh + 10.0;
         }
 
-        let list: Vec<(std::path::PathBuf, String, String, bool, f64, u64, u64)> =
-            self.vids.as_ref().map_or(vec![], |l| l.iter().take(5).map(|v| (v.path.clone(), v.stem.clone(), v.name.clone(), v.rec, v.secs, v.date, v.bytes)).collect());
-        let key = self.hk[0].clone().unwrap_or_else(|| "Alt+X".into());
-        let gap = 14.0;
+        // ---------- lecture dans l'accueil : le lecteur sous les pilules ----------
+        if playing.is_some() {
+            self.home_admin(ui, admin);
+            let q = r(EDGE, y, w - 2.0 * EDGE, h - y - EDGE);
+            self.player_view(ui, q, 16.0);
+            let xq = r(q.right() - 12.0 - 32.0, q.y + 12.0, 32.0, 32.0);
+            ui.c.rrect(xq, 16.0, Col(10, 9, 18, 200));
+            if ui.wbtn(id("home-stop"), xq, "x", false) {
+                self.player.pause();
+                self.home_play = false;
+            }
+            self.tooltip(ui, id("home-stop"), xq, "Revenir à l'aperçu");
+            return;
+        }
 
-        // Rangée du bas (clips suivants) : affichée si le dernier clip garde assez de hauteur au-dessus.
-        let n_small = 4usize;
-        let sw = ((w - gap * (n_small as f32 - 1.0)) / n_small as f32).floor();
-        let sh = (sw * 9.0 / 16.0).round();
-        let row_h = 28.0 + sh;
-        let show_row = list.len() > 1 && bottom - y - row_h - gap >= 230.0;
-        let top_h = if show_row { bottom - y - row_h - gap } else { bottom - y };
+        let Some((path, _, name, rec, secs, date, size)) = list.first().cloned() else {
+            // Rien à montrer : un message en verre, au centre.
+            let t = if self.vids.is_none() {
+                "Chargement des vidéos…".to_string()
+            } else if self.cfg.clipping {
+                format!("Aucun clip pour l'instant. En jeu, appuie sur **{key}** : {} deviennent une vidéo, ici.", last_words(self.cfg.buffer_secs))
+            } else {
+                "Clipper est en pause : rien n'est enregistré. Le bouton **Activer**, en haut, relance l'enregistrement en continu.".to_string()
+            };
+            let sp = md(&t, F::s(14.0, 400), pal::TEXT3, 600, pal::TEXT);
+            let cw = (w - 2.0 * EDGE - 40.0).min(520.0);
+            let th = ui.c.para(0.0, 0.0, cw - 56.0, 22.0, &sp, false);
+            let q = r(((w - cw) / 2.0).round(), (y + (h - y - th - 56.0) / 2.0).round(), cw, th + 56.0);
+            glass(ui, q, 16.0);
+            ui.c.para(q.x + 28.0, q.y + 28.0, cw - 56.0, 22.0, &sp, true);
+            self.home_admin(ui, admin);
+            return;
+        };
 
-        // ---------- dernier clip en grand ----------
-        let side_w = 340.0;
-        let hero = r(x, y, w - side_w - gap, top_h);
+        // ---------- mise en page du bas : carte du clip, îlot des suivants ----------
+        let acts = [("Lire", Some("play"), Btn::P), ("Pour Discord", Some("dl"), Btn::N), ("Vertical", Some("screen"), Btn::N), ("Supprimer", Some("trash"), Btn::N)];
+        let aws: Vec<f32> = acts.iter().map(|(l, i, s)| Ui::btn_w(l, i.is_some(), *s) + 4.0).collect();
+        let acts_w = aws.iter().sum::<f32>() + 8.0 * 3.0;
+        let title = crate::library::clip_title(name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a)).to_string();
+        let tf = F::s(22.0, 750).ls(-0.02);
+        let meta = format!("Dernier clip · {} · {} · {}", when(date), dur(secs), bytes(size));
+        let mf = F::s(12.5, 400);
+        let card_w = (acts_w.max(text_w(&title, tf).min(560.0)).max(text_w(&meta, mf)) + 40.0).min(w - 2.0 * EDGE).ceil();
+        let card_h = 16.0 + 17.0 + 10.0 + 30.0 + 2.0 + 18.0 + 14.0 + 34.0 + 18.0;
+
+        let next: Vec<_> = list.iter().skip(1).take(4).cloned().collect();
+        let n = next.len();
+        let (gap, ipad) = (8.0, 12.0);
+        let island_for = |tw: f32| {
+            let th = (tw * 9.0 / 16.0).round();
+            (4.0 * tw + 3.0 * gap + 2.0 * ipad, ipad + 20.0 + 8.0 + th + ipad, th)
+        };
+        let side = w - 2.0 * EDGE - card_w - 12.0;
+        let tw_side = ((side - 2.0 * ipad - 3.0 * gap) / 4.0).floor().min(176.0);
+        let stacked = tw_side < 112.0;
+        let tw = if stacked { ((w - 2.0 * EDGE - 2.0 * ipad - 3.0 * gap) / 4.0).floor().min(176.0) } else { tw_side };
+        let (iw, ih, th) = island_for(tw);
+        let island = (n > 0).then(|| if stacked { r(EDGE, h - EDGE - ih, iw, ih) } else { r(w - EDGE - iw, h - EDGE - ih, iw, ih) });
+        let card_bottom = match island {
+            Some(i) if stacked => i.y - 10.0,
+            _ => h - EDGE,
+        };
+        let card = r(EDGE, card_bottom - card_h, card_w, card_h);
+        let top_of_bottom = island.map_or(card.y, |i| i.y.min(card.y));
+
+        // Clic sur l'image (hors pilules et cartes) : lire. Déclaré d'abord, les cartes au-dessus l'emportent.
         let mut pick = None;
-        // Clip lu jusqu'au bout : retour à l'aperçu de base (avant : la dernière image restait figée).
-        let t = &self.player.t;
-        if self.home_play && !t.playing && t.dur > 0.0 && self.player.pos() >= t.dur - 0.1 {
-            self.home_play = false;
+        if !self.del_box && ui.click(id("hero-img"), r(0.0, y, w, top_of_bottom - 10.0 - y)) {
+            pick = Some(path.clone());
         }
-        // Un clip choisi ici se lit à la place du grand aperçu, sans quitter l'accueil.
-        let playing =if self.home_play { self.v_sel.clone().filter(|p| list.iter().any(|v| &v.0 == p)) } else { None };
-        match list.first() {
-            _ if playing.is_some() => {
-                self.player_view(ui, hero, 16.0);
-                let xq = r(hero.right() - 12.0 - 32.0, hero.y + 12.0, 32.0, 32.0);
-                ui.c.rrect(xq, 16.0, Col(10, 9, 18, 200));
-                if ui.wbtn(id("home-stop"), xq, "x", false) {
-                    self.player.pause();
-                    self.home_play = false;
+        self.home_admin(ui, admin);
+
+        // ---------- carte du dernier clip, ou la confirmation de suppression à sa place ----------
+        if self.del_box && self.v_sel.as_ref() == Some(&path) {
+            let dw = (w - 2.0 * EDGE).min(440.0);
+            // Hauteur du cadre de confirmation (aide sur une ligne à cette largeur) : posé au ras de la marge.
+            self.del_confirm(ui, EDGE, h - EDGE - 133.0, dw, 1);
+        } else {
+            glass(ui, card, 16.0);
+            let bw = self.badge(ui, card.x + 20.0, card.y + 16.0, rec);
+            self.game_tag(ui, card.x + 24.0 + bw, card.y + 16.0, &path);
+            let ty = card.y + 16.0 + 17.0 + 10.0;
+            ui.c.text_cut(card.x + 20.0, ty, 30.0, card.w - 40.0, &title, tf, pal::WHITE);
+            ui.c.text_cut(card.x + 20.0, ty + 32.0, 18.0, card.w - 40.0, &meta, mf, pal::TEXT2);
+            let by = card.bottom() - 18.0 - 34.0;
+            let mut bx = card.x + 20.0;
+            let mut act = None;
+            for (i, ((label, icon, st), aw)) in acts.into_iter().zip(&aws).enumerate() {
+                if ui.btn(idn("hero", i), r(bx, by, *aw, 34.0), label, icon, st) {
+                    act = Some(i);
                 }
-                self.tooltip(ui, id("home-stop"), xq, "Revenir à l'aperçu");
+                bx += aw + 8.0;
             }
-            // Suppression demandée ici : la même confirmation que dans Mes vidéos, sur l'image du clip.
-            Some((path, stem, ..)) if self.del_box && self.v_sel.as_ref() == Some(path) => {
-                self.tile(ui, hero, stem, 16.0, pal::BODY);
-                scrim(ui, hero, 0.3, 16.0);
-                let w = (hero.w - 40.0).min(440.0);
-                self.del_confirm(ui, hero.x + 20.0, hero.bottom() - 20.0 - 150.0, w, 1);
-            }
-            Some((path, stem, name, rec, secs, date, size)) => {
-                let hot = ui.hot(hero);
-                self.tile(ui, hero, stem, 16.0, pal::BODY);
-                scrim(ui, hero, 0.38, 16.0);
-                ui.c.border(hero, 16.0, 1.0, if hot { pal::LINE2 } else { pal::LINE });
-                // En haut : CLIP / REC et l'icône du jeu.
-                let bw = self.badge(ui, hero.x + 14.0, hero.y + 14.0, *rec);
-                self.game_tag(ui, hero.x + 18.0 + bw, hero.y + 14.0, path);
-                // Titre et actions, sur le fond sombre du bas.
-                let by = hero.bottom() - 18.0 - 34.0;
-                ui.c.text_cut(hero.x + 20.0, by - 66.0, 30.0, hero.w - 40.0, crate::library::clip_title(name.rsplit_once('.').map_or(name.as_str(), |(a, _)| a)), F::s(22.0, 750).ls(-0.02), pal::WHITE);
-                // Quand, combien de temps, quelle taille : sous le titre (avant : un cadran en haut à droite de l'image).
-                let meta = format!("Dernier clip · {} · {} · {}", when(*date), dur(*secs), bytes(*size));
-                ui.c.text_cut(hero.x + 20.0, by - 36.0, 18.0, hero.w - 40.0, &meta, F::s(12.5, 400), pal::TEXT2);
-                let mut bx = hero.x + 20.0;
-                let mut act = None;
-                let acts = [("Lire", Some("play"), Btn::P), ("Pour Discord", Some("dl"), Btn::N), ("Vertical", Some("screen"), Btn::N), ("Supprimer", Some("trash"), Btn::N)];
-                for (i, (label, icon, st)) in acts.into_iter().enumerate() {
-                    let bw = Ui::btn_w(label, icon.is_some(), st) + 4.0;
-                    if ui.btn(idn("hero", i), r(bx, by, bw, 34.0), label, icon, st) {
-                        act = Some(i);
-                    }
-                    bx += bw + 8.0;
+            let p = path.clone();
+            match act {
+                Some(0) => pick = Some(p),
+                Some(1) => self.send(Cmd::Video(VideoAct::Discord(10_000_000), p)),
+                Some(2) => self.send(Cmd::Video(VideoAct::Vertical(true), p)),
+                Some(_) => {
+                    // Ce clip seul (pas une sélection de Mes vidéos), puis confirmation selon les réglages.
+                    (self.v_sel, self.home_play) = (Some(p), false);
+                    self.v_multi.clear();
+                    self.ask_delete();
                 }
-                let p = path.clone();
-                match act {
-                    Some(0) => pick = Some(p),
-                    Some(1) => self.send(Cmd::Video(VideoAct::Discord(10_000_000), p)),
-                    Some(2) => self.send(Cmd::Video(VideoAct::Vertical(true), p)),
-                    Some(_) => {
-                        // Ce clip seul (pas une sélection de Mes vidéos), puis confirmation selon les réglages.
-                        (self.v_sel, self.home_play) = (Some(p), false);
-                        self.v_multi.clear();
-                        self.ask_delete();
-                    }
-                    None => {
-                        if ui.click(id("hero-img"), r(hero.x, hero.y, hero.w, by - 74.0 - hero.y)) {
-                            pick = Some(p);
-                        }
-                    }
-                }
-            }
-            None => {
-                ui.c.rrect(hero, 16.0, pal::PANEL);
-                ui.c.border(hero, 16.0, 1.0, pal::LINE);
-                let t = if self.vids.is_none() {
-                    "Chargement des vidéos…".to_string()
-                } else if self.cfg.clipping {
-                    format!("Aucun clip pour l'instant. En jeu, appuie sur **{key}** : {} deviennent une vidéo, ici.", last_words(self.cfg.buffer_secs))
-                } else {
-                    "Clipper est en pause : rien n'est enregistré. Le bouton **Activer**, en haut, relance l'enregistrement en continu.".to_string()
-                };
-                let sp = md(&t, F::s(14.0, 400), pal::TEXT3, 600, pal::TEXT);
-                let th = ui.c.para(0.0, 0.0, hero.w - 80.0, 22.0, &sp, false);
-                ui.c.para(hero.x + 40.0, hero.y + (hero.h - th) / 2.0, hero.w - 80.0, 22.0, &sp, true);
+                None => {}
             }
         }
 
-        // ---------- raccourcis, à droite ----------
-        let side = r(hero.right() + gap, y, side_w, top_h);
-        ui.c.rrect(side, 16.0, pal::PANEL);
-        ui.c.border(side, 16.0, 1.0, pal::LINE);
-        ui.c.text(side.x + 18.0, side.y + 12.0, 26.0, "Tes raccourcis", F::s(15.0, 700).ls(-0.01), pal::TEXT);
-        let rows: [(&str, String, Option<String>); 5] = [
-            ("Clip instantané", format!("Garde {}", last_words(self.cfg.buffer_secs)), self.hk[0].clone()),
-            ("REC", "Toute une partie, sans limite".into(), self.hk[1].clone()),
-            ("Marque-page", "Trait jaune dans le clip".into(), self.hk[5].clone()),
-            ("Barre en jeu", "Clips et réglages sans quitter".into(), self.hk[2].clone()),
-            ("Compteur FPS", "FPS, CPU et GPU par-dessus le jeu".into(), self.hk[3].clone()),
-        ];
-        let drv_new = (self.drv.status == "update").then(|| self.drv.latest.clone());
-        let foot = if drv_new.is_some() { 44.0 } else { 0.0 };
-        let rh = ((side.h - 50.0 - 8.0 - foot) / rows.len() as f32).clamp(36.0, 54.0);
-        let mut ry = side.y + 46.0;
-        for (i, (name, hint, k)) in rows.iter().enumerate() {
-            if i > 0 {
-                ui.c.rect(r(side.x + 18.0, ry, side.w - 36.0, 1.0), pal::LINE);
-            }
-            let left = k.as_deref().map_or(side.right() - 18.0, |k| keycaps(ui, side.right() - 18.0, ry + rh / 2.0, k));
-            let tw = left - 10.0 - side.x - 18.0;
-            let two = rh >= 46.0;
-            let ny = if two { ry + rh / 2.0 - 18.0 } else { ry };
-            ui.c.text_cut(side.x + 18.0, ny, if two { 19.0 } else { rh }, tw, name, F::s(13.0, 600), pal::TEXT);
-            if two {
-                ui.c.text_cut(side.x + 18.0, ny + 19.0, 17.0, tw, hint, F::s(11.5, 400), pal::OFF);
-            }
-            ry += rh;
-        }
-        if let Some(v) = drv_new {
-            let q = r(side.x + 10.0, side.bottom() - 10.0 - 34.0, side.w - 20.0, 34.0);
-            let hot = ui.hot(q);
-            ui.c.rrect(q, 10.0, if hot { pal::WARN.a(0.16) } else { pal::WARN.a(0.09) });
-            ui.led(q.x + 14.0, q.cy(), 7.0, pal::WARN);
-            ui.c.text(q.x + 26.0, q.y, q.h, &format!("Pilote {v} disponible"), F::s(12.5, 600), pal::TEXT);
-            ui.c.icon("chev", q.right() - 24.0, q.y + 10.0, 14.0, pal::TEXT3);
-            if ui.click(id("home-drv"), q) {
-                self.select_tab(Tab::Drivers);
-            }
-        }
-
-        // ---------- clips suivants ----------
-        if show_row {
-            let ry = bottom - row_h;
-            let mut hx = x + ui.c.text(x, ry, 20.0, "Derniers clips", F::s(14.0, 700), pal::TEXT);
-            if let Some(free) = self.free.get(&self.cfg.out_dir) {
-                hx += 10.0;
-                ui.c.text(hx, ry, 20.0, &format!("{} · {} libres", self.cfg.out_dir.display(), bytes(*free)), F::s(12.0, 400), pal::OFF);
-            }
-            // À droite : tout voir, ouvrir le dossier.
-            let mut ax = x + w;
+        // ---------- îlot des clips suivants ----------
+        if let Some(isl) = island {
+            glass(ui, isl, 16.0);
+            let hy = isl.y + ipad;
+            let hx = isl.x + ipad;
+            ui.c.text(hx, hy, 20.0, "Clips suivants", F::s(13.5, 700), pal::TEXT);
+            let mut ax = isl.right() - ipad;
             for (i, label) in ["Tout voir", "Ouvrir le dossier"].into_iter().enumerate() {
                 let aw = text_w(label, F::s(12.5, 600));
                 ax -= aw;
-                let aq = r(ax, ry, aw, 20.0);
+                let aq = r(ax, hy, aw, 20.0);
                 let hot = ui.hot(aq);
                 if ui.click(idn("home-a", i), aq) {
                     if i == 0 {
@@ -451,35 +491,55 @@ impl Front {
                     }
                 }
                 ui.c.text(aq.x, aq.y, aq.h, label, F::s(12.5, 600), if hot { hex(0xc4b8ff) } else if i == 0 { pal::SIGNAL } else { pal::TEXT3 });
-                ax -= 18.0;
+                ax -= 16.0;
             }
-            let ty = ry + 28.0;
-            for (i, (path, stem, _, rec, secs, date, _)) in list.iter().skip(1).take(n_small).enumerate() {
-                let q = r(x + i as f32 * (sw + gap), ty, sw, sh);
+            let ty = hy + 20.0 + 8.0;
+            for (i, (path, stem, _, rec, secs, date, _)) in next.iter().enumerate() {
+                let q = r(isl.x + ipad + i as f32 * (tw + gap), ty, tw, th);
                 let hot = ui.hot(q);
-                self.tile(ui, q, stem, 12.0, pal::BODY);
-                scrim(ui, q, 0.5, 12.0);
-                ui.c.border(q, 12.0, 1.0, if hot { pal::TEXT3 } else { pal::LINE });
-                let bw = self.badge(ui, q.x + 8.0, q.y + 8.0, *rec);
-                self.game_tag(ui, q.x + 12.0 + bw, q.y + 8.0, path);
+                self.tile(ui, q, stem, 10.0, pal::PANEL);
+                scrim(ui, q, 0.45, 10.0);
+                ui.c.border(q, 10.0, 1.0, if hot { pal::TEXT3 } else { pal::LINE });
+                let bw = self.badge(ui, q.x + 7.0, q.y + 7.0, *rec);
+                if tw >= 140.0 {
+                    self.game_tag(ui, q.x + 11.0 + bw, q.y + 7.0, path);
+                }
                 let d = dur(*secs);
-                let dw = text_w(&d, F::m(11.0, 600)) + 14.0;
-                let dq = r(q.right() - 8.0 - dw, q.y + 8.0, dw, 20.0);
-                ui.c.rrect(dq, 10.0, Col(10, 9, 18, 200));
+                let dw = text_w(&d, F::m(11.0, 600)) + 12.0;
+                let dq = r(q.right() - 7.0 - dw, q.y + 7.0, dw, 18.0);
+                ui.c.rrect(dq, 9.0, Col(10, 9, 18, 200));
                 ui.c.text_in(dq, 0, &d, F::m(11.0, 600), pal::TEXT);
-                ui.c.text_cut(q.x + 10.0, q.bottom() - 28.0, 20.0, q.w - 20.0, &when(*date), F::s(12.5, 650), pal::WHITE);
+                ui.c.text_cut(q.x + 9.0, q.bottom() - 25.0, 18.0, q.w - 18.0, &when(*date), F::s(12.0, 650), pal::WHITE);
                 if ui.click(idn("home-v", i), q) {
                     pick = Some(path.clone());
                 }
             }
         }
+
         if let Some(p) = pick {
-            // Lu dans le grand cadre de l'accueil (le même clip reste choisi dans Mes vidéos).
+            // Lu sous les pilules de l'accueil (le même clip reste choisi dans Mes vidéos).
             self.home_play = true;
             self.pick(Some(p));
             if let Some((p, secs, audio, true)) = self.cur().map(|v| (v.path.clone(), v.secs, v.audio, v.video)) {
                 self.player.open_playing(&p, secs, audio);
             }
+        }
+    }
+
+    /// Boutons de la bande « pas en administrateur » (dessinés après la zone de clic de l'image).
+    fn home_admin(&mut self, ui: &mut Ui, admin: Option<(R, &str, bool, f32)>) {
+        let Some((q, label, on, bw)) = admin else { return };
+        let busy = self.admin_busy;
+        let by = q.cy() - 15.0;
+        let go = ui.btn(id("adm-go"), r(q.right() - 42.0 - bw, by, bw, 30.0), label, None, Btn::N.off(busy));
+        let close = ui.wbtn(id("adm-x"), r(q.right() - 36.0, by, 30.0, 30.0), "x", false);
+        if close {
+            self.admin_note_closed = true;
+        } else if go && on {
+            self.send(Cmd::RelaunchAdmin);
+        } else if go {
+            self.admin_busy = true;
+            self.send(Cmd::AdminMode(true));
         }
     }
 }
