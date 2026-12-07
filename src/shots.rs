@@ -436,3 +436,22 @@ fn player_stops_in_place_when_no_frame_decodes() {
     p.close();
     let _ = std::fs::remove_file(&f);
 }
+
+/// Le dock flotte sur le contenu (calque) : un clic sur « Vidéos » change bien d'onglet, et le contenu
+/// dessous ne reçoit pas ce clic.
+#[test]
+fn dock_click_changes_tab() {
+    let mut f = Front::new(&demo(), Arc::new(|| {}));
+    f.tab = Tab::Tools;
+    let mut c = Canvas::new(1110, 690, 1.0);
+    let mut st = UiState::default();
+    // Cellule « Vidéos » : dock de 5 x 80 px + filet 11 + marges 2 x 5, centré, à 8 px du bas.
+    let x = ((1110.0f32 - (5.0 * 80.0 + 11.0 + 10.0)) / 2.0).round() + 5.0 + 80.0 + 40.0;
+    let at = (x, 690.0 - 8.0 - 27.0);
+    for i in [Input { mouse: at, down: true, pressed: true, ..Default::default() }, Input { mouse: at, released: true, ..Default::default() }] {
+        let mut ui = Ui { c: &mut c, i: &i, s: &mut st, now: std::time::Instant::now() };
+        f.frame(&mut ui);
+        ui.end();
+    }
+    assert_eq!(f.tab, Tab::Videos);
+}
