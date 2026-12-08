@@ -672,7 +672,8 @@ pub fn seg_ext(encoder: &str) -> &'static str {
     if encoder.starts_with("av1") { "mkv" } else { "ts" }
 }
 
-pub fn buffer_args(cfg: &Config, native: (u32, u32), dir: &Path, start: u64, pipes: &[String]) -> Vec<String> {
+/// `ram` : modèle de nom des tubes du buffer en RAM (ram.rs) ; sinon les segments vont dans `dir`.
+pub fn buffer_args(cfg: &Config, native: (u32, u32), dir: &Path, start: u64, pipes: &[String], ram: Option<&str>) -> Vec<String> {
     let mut a = capture_args(cfg, cfg.clip, native, pipes);
     // Compteurs d'images (envoyées, répétées) chaque seconde sur la sortie standard : voir `progress`.
     a.splice(0..0, ["-stats_period", "1", "-progress", "pipe:1"].map(String::from));
@@ -688,7 +689,7 @@ pub fn buffer_args(cfg: &Config, native: (u32, u32), dir: &Path, start: u64, pip
         // (jusqu'à 1 s à faible débit).
         a.extend(["-segment_format_options".into(), "flush_packets=1".into()]);
     }
-    for s in ["-segment_start_number".into(), start.to_string(), dir.join(format!("%010d.{ext}")).to_string_lossy().into_owned()] {
+    for s in ["-segment_start_number".into(), start.to_string(), ram.map_or_else(|| dir.join(format!("%010d.{ext}")).to_string_lossy().into_owned(), String::from)] {
         a.push(s);
     }
     a
@@ -761,12 +762,32 @@ pub fn segments(dir: &Path) -> Vec<PathBuf> {
         // Seulement les segments numérotés (pas le fichier rec-….ts de la 2e capture).
         .filter(|p| p.extension().is_some_and(|x| x == "ts" || x == "mkv") && p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())))
         .collect();
+    // Buffer en RAM : ses segments sous leur nom de fichier (ceux d'un REC sont aussi sur le disque).
+    if crate::ram::on() {
+        v.extend(crate::ram::numbers().into_iter().map(|n| dir.join(format!("{n:010}.ts"))));
+    }
     v.sort();
+    v.dedup();
     v
 }
 
 fn seg_number(p: &Path) -> u64 {
     p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.parse().ok()).unwrap_or(0)
+}
+
+/// Taille d'un segment, en mémoire (buffer en RAM) ou sur le disque.
+fn seg_len(p: &Path) -> u64 {
+    crate::ram::len(seg_number(p)).unwrap_or_else(|| std::fs::metadata(p).map_or(0, |m| m.len()))
+}
+
+/// Octets d'un segment, en mémoire ou sur le disque.
+fn seg_bytes(p: &Path) -> Vec<u8> {
+    crate::ram::bytes(seg_number(p)).unwrap_or_else(|| std::fs::read(p).unwrap_or_default())
+}
+
+fn seg_remove(p: &Path) {
+    crate::ram::remove(seg_number(p));
+    let _ = std::fs::remove_file(p);
 }
 
 /// Résolution actuelle de l'écran capturé, lue dans Windows (aucun ffprobe).
@@ -851,6 +872,13 @@ fn trim_ts(seg: &Path) {
     if seg.extension().is_none_or(|e| e != "ts") {
         return;
     }
+    if let Some(data) = crate::ram::bytes(seg_number(seg)) {
+        let cut = ts_cut(&data);
+        if cut > 0 {
+            crate::ram::truncate(seg_number(seg), cut);
+        }
+        return;
+    }
     let Ok(data) = std::fs::read(seg) else { return };
     let cut = ts_cut(&data);
     if cut > 0 && cut < data.len() {
@@ -882,7 +910,7 @@ impl Buffer {
         // datés sur l'horloge du buffer (timeline.rs). Effacés : jamais dans un clip.
         static FIRST: AtomicBool = AtomicBool::new(true);
         if FIRST.swap(false, Ordering::Relaxed) {
-            segments(&dir).iter().for_each(|p| drop(std::fs::remove_file(p)));
+            segments(&dir).iter().for_each(|p| seg_remove(p));
             for e in std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("tail-")) {
                 let _ = std::fs::remove_file(e.path());
             }
@@ -901,6 +929,8 @@ impl Buffer {
             if let Some(p) = prev {
                 let _ = p.join();
             }
+            // Buffer en RAM : pas pour l'AV1 (segments MKV, illisibles tant qu'ils ne sont pas fermés).
+            crate::ram::set(cfg.buffer_ram && seg_ext(&cfg.encoder) == "ts");
             let keep = (cfg.buffer_secs / SEG_SECS + 3) as usize;
             let mut spawns = 0u64;
             // Diagnostic (saccades signalées sur un seul PC) : source de capture écrite à chaque changement, et
@@ -936,8 +966,8 @@ impl Buffer {
                 // tronqué, parfois vide. Vide : retiré. Sinon coupé juste avant sa dernière image, peut-être
                 // incomplète (avant : un ffprobe à chaque relance, et le segment entier jeté s'il était illisible).
                 if let Some(last) = segments(&d).last() {
-                    if std::fs::metadata(last).is_ok_and(|m| m.len() == 0) {
-                        let _ = std::fs::remove_file(last);
+                    if seg_len(last) == 0 {
+                        seg_remove(last);
                     } else {
                         trim_ts(last);
                     }
@@ -959,7 +989,12 @@ impl Buffer {
                     cmd.stderr(f); // dernière erreur gardée pour le diagnostic
                 }
                 let pipes = audio.as_ref().map_or(vec![], |a| a.open_pipes(&crate::audio::tracks(&cfg), spawns));
-                let args = buffer_args(&cfg, native, &d, next, &pipes);
+                // Fermés en fin de tour (après ffmpeg) ; sans tube, les segments vont sur le disque.
+                let ram = if crate::ram::on() { crate::ram::serve(next, d.clone(), r.clone()) } else { None };
+                if crate::ram::on() && ram.is_none() {
+                    crate::log("buffer en RAM : tube impossible à créer, segments sur le disque");
+                }
+                let args = buffer_args(&cfg, native, &d, next, &pipes, ram.as_ref().map(|s| s.1.as_str()));
                 let src = args.iter().position(|a| a == "-i").and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
                 if src != last_src {
                     crate::log(&format!("capture : source {src}, encodeur {}", cfg.encoder));
@@ -1052,7 +1087,7 @@ impl Buffer {
                     let o = crate::watchdog::Obs {
                         sent,
                         alive: c.lock().unwrap().as_mut().is_some_and(|ch| matches!(ch.try_wait(), Ok(None))),
-                        newest: segs.last().map(|p| (seg_number(p), std::fs::metadata(p).map_or(0, |m| m.len()))),
+                        newest: segs.last().map(|p| (seg_number(p), seg_len(p))),
                         fullscreen: crate::foreground::fullscreen_foreground(),
                         encoder: if read_load { crate::overlay::encoder_load() } else { None },
                         light: LIGHT.load(Ordering::Relaxed),
@@ -1120,7 +1155,7 @@ impl Buffer {
                     let floor = r.lock().unwrap().unwrap_or(u64::MAX).min(REGISTRY.lock().unwrap().floor().unwrap_or(u64::MAX));
                     for p in segs.iter().take(segs.len().saturating_sub(keep)) {
                         if seg_number(p) < floor {
-                            let _ = std::fs::remove_file(p);
+                            seg_remove(p);
                         }
                     }
                     // Retour au bureau plus de 5 s : on coupe ffmpeg (0 % GPU), les segments déjà écrits restent.
@@ -1155,7 +1190,8 @@ impl Buffer {
     /// Buffer à l'arrêt (clipping désactivé) : aucun fil, aucun ffmpeg, et les segments sont effacés
     /// (disque libéré, pas de vieux morceaux recollés à la réactivation).
     pub fn idle(dir: PathBuf) -> Self {
-        segments(&dir).iter().for_each(|p| drop(std::fs::remove_file(p)));
+        segments(&dir).iter().for_each(|p| seg_remove(p));
+        crate::ram::clear();
         let none = || Arc::new(Mutex::new(None::<Child>));
         Self { dir, stop: Arc::new(AtomicBool::new(true)), child: none(), rec_from: Arc::new(Mutex::new(None)) }
     }
@@ -1197,7 +1233,7 @@ fn purge_if_format_changed(cfg: &Config, native: (u32, u32), dir: &Path, pipes: 
     let sig = format!("{} {w}x{h} {} audio{pipes}", cfg.encoder, cfg.clip.fps);
     let file = dir.join("format.txt");
     if std::fs::read_to_string(&file).ok().as_deref() != Some(sig.as_str()) {
-        segments(dir).iter().for_each(|p| drop(std::fs::remove_file(p)));
+        segments(dir).iter().for_each(|p| seg_remove(p));
         let _ = std::fs::write(&file, sig);
     }
 }
@@ -1488,8 +1524,9 @@ pub struct Snapshot {
     /// Durée exacte des images emportées (PTS des segments), si tous sont des .ts.
     media: Option<f64>,
     pin: Option<u64>,
-    /// Copie du segment en cours d'écriture, arrêtée à sa dernière image entière.
-    tail: Option<PathBuf>,
+    /// Copies sur le disque, effacées après le clip : le segment en cours d'écriture (arrêté à sa dernière
+    /// image entière) et, buffer en RAM, les segments emportés.
+    temp: Vec<PathBuf>,
     /// Instant de l'appui sur l'horloge du buffer (fin du clip) : place les marque-pages.
     at: f64,
 }
@@ -1499,7 +1536,7 @@ impl Drop for Snapshot {
         if let Some(n) = self.pin {
             REGISTRY.lock().unwrap().release(n);
         }
-        if let Some(t) = &self.tail {
+        for t in &self.temp {
             let _ = std::fs::remove_file(t);
         }
     }
@@ -1521,22 +1558,37 @@ fn take<T>(dir: &Path, fps: u32, pick: impl FnOnce(&mut crate::registry::Registr
         crate::log(&format!("horloge du buffer : {n} segments datés, {runs} capture(s), plus ancien il y a {age:.1} s, {} sur le disque", numbers.len()));
         r
     };
-    let mut snap = Snapshot { parts: vec![], secs, media: Some(0.0), pin, tail: None, at: now };
+    let mut snap = Snapshot { parts: vec![], secs, media: Some(0.0), pin, temp: vec![], at: now };
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // Copie sur le disque (« tail- » : effacée au prochain lancement si Clipper s'arrête avant la fin du clip).
+    let mut copy = |data: &[u8]| {
+        let tail = dir.join(format!("tail-{}.ts", SEQ.fetch_add(1, Ordering::Relaxed)));
+        std::fs::write(&tail, data).is_ok().then(|| {
+            snap.temp.push(tail.clone());
+            tail
+        })
+    };
+    let mut parts = vec![];
     for part in picked {
         let mut paths: Vec<PathBuf> = part.segs.iter().filter_map(|n| files.iter().find(|p| seg_number(p) == *n).cloned()).collect();
-        if part.live {
-            // Segment en cours d'écriture par ffmpeg : sa partie déjà écrite, copiée à part.
-            if let Some(cur) = paths.pop() {
-                let data = if cur.extension().is_some_and(|e| e == "ts") { std::fs::read(&cur).unwrap_or_default() } else { vec![] };
-                let cut = ts_cut(&data);
-                let tail = dir.join(format!("tail-{}.ts", SEQ.fetch_add(1, Ordering::Relaxed)));
-                if cut > 0 && std::fs::write(&tail, &data[..cut]).is_ok() {
-                    paths.push(tail.clone());
-                    snap.tail = Some(tail);
-                }
+        let cur = if part.live { paths.pop() } else { None };
+        // Buffer en RAM : ffmpeg assemble des fichiers.
+        for p in &mut paths {
+            if let Some(data) = crate::ram::bytes(seg_number(p)) {
+                *p = copy(&data).unwrap_or_default();
             }
         }
+        // Segment en cours d'écriture par ffmpeg : sa partie déjà écrite, copiée à part.
+        if let Some(cur) = cur {
+            let data = if cur.extension().is_some_and(|e| e == "ts") { seg_bytes(&cur) } else { vec![] };
+            let cut = ts_cut(&data);
+            if let Some(tail) = (cut > 0).then(|| copy(&data[..cut])).flatten() {
+                paths.push(tail);
+            }
+        }
+        parts.push(paths);
+    }
+    for mut paths in parts {
         paths.retain(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > 0));
         if !paths.is_empty() {
             let span = ts_span(&paths, fps);
@@ -1862,7 +1914,43 @@ mod live_clips {
     #[test]
     #[ignore = "capture l'écran avec ffmpeg pendant ~35 s"]
     fn second_clip_does_not_repeat_the_first() {
+        run(false);
+    }
+
+    /// Même chose, buffer en RAM (ram.rs) : aucun segment sur le disque, clips identiques.
+    #[test]
+    #[ignore = "capture l'écran avec ffmpeg pendant ~35 s"]
+    fn ram_buffer_clips_without_disk_segments() {
+        run(true);
+    }
+
+    /// REC de ~10 s, buffer en RAM : ses segments vont sur le disque pendant le REC, la vidéo dure ~10 s.
+    #[test]
+    #[ignore = "capture l'écran avec ffmpeg pendant ~20 s"]
+    fn ram_buffer_rec_goes_to_disk() {
         let mut cfg = crate::config::Config::load();
+        let base = std::env::temp_dir().join(format!("clipper-rec-{}", std::process::id()));
+        (cfg.out_dir, cfg.buffer_dir, cfg.buffer_secs, cfg.desktop_capture, cfg.buffer_ram) = (base.join("out"), base.join("buf"), 30, true, true);
+        let (_, encoders, _) = super::startup_probes(&cfg, false);
+        cfg.encoder = super::resolve_encoder(&cfg, &encoders, &super::gpus());
+        let b = super::Buffer::start(cfg.clone(), super::native_size(&cfg).unwrap_or((1920, 1080)), cfg.buffer_dir.clone(), None);
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        super::rec_start(&b);
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        let on_disk = std::fs::read_dir(&b.dir).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "ts")).count();
+        let rec = super::rec_stop(&cfg, &b);
+        b.stop();
+        println!("REC {rec:?}, {on_disk} segment(s) du REC sur le disque, {} en RAM", crate::ram::numbers().len());
+        let (p, secs) = rec.unwrap();
+        crate::library::forget(&crate::library::images(&p));
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(on_disk >= 3, "REC pas écrit sur le disque");
+        assert!((8.0..=13.0).contains(&secs), "REC : {secs} s");
+    }
+
+    fn run(ram: bool) {
+        let mut cfg = crate::config::Config::load();
+        cfg.buffer_ram = ram;
         let base = std::env::temp_dir().join(format!("clipper-live-{}", std::process::id()));
         (cfg.out_dir, cfg.buffer_dir, cfg.buffer_secs, cfg.desktop_capture) = (base.join("out"), base.join("buf"), 30, true);
         let (ok, encoders, _) = super::startup_probes(&cfg, false);
@@ -1874,7 +1962,14 @@ mod live_clips {
         let first = super::save_clip(&cfg, &b.dir);
         std::thread::sleep(std::time::Duration::from_secs(8));
         let second = super::save_clip(&cfg, &b.dir);
+        let on_disk = std::fs::read_dir(&b.dir).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "ts")).count();
         b.stop();
+        if ram {
+            let n = crate::ram::numbers();
+            println!("RAM : {} segments, {} Ko", n.len(), n.iter().filter_map(|n| crate::ram::len(*n)).sum::<u64>() / 1024);
+            assert_eq!(on_disk, 0, "segments écrits sur le disque");
+            assert!(crate::ram::on());
+        }
         println!("encodeur {} : 1er clip {first:?}, 2e clip {second:?}", cfg.encoder);
         let ((p1, s1), (p2, s2)) = (first.unwrap(), second.unwrap());
         for p in [&p1, &p2] {

@@ -31,6 +31,7 @@ mod overlay;
 mod player;
 mod preview;
 mod proc;
+mod ram;
 mod registry;
 #[cfg(test)]
 mod shots;
@@ -146,6 +147,10 @@ fn look_for_update(p: &EventLoopProxy<UserEvent>) -> Result<bool, String> {
 
 /// Rend au système la RAM froide de notre processus (pas celle des autres).
 fn trim_self() {
+    // Buffer en RAM : ses pages iraient dans le fichier d'échange, donc sur le disque.
+    if ram::on() {
+        return;
+    }
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     unsafe { windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet(GetCurrentProcess()) };
 }

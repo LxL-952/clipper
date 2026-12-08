@@ -59,6 +59,8 @@ pub struct Config {
     pub theme: String,
     pub desktop_capture: bool,
     pub buffer_dir: PathBuf,
+    /// Buffer gardé en mémoire (ram.rs) plutôt qu'écrit sur le disque.
+    pub buffer_ram: bool,
     /// "hidden", "hotkey" ou "always".
     pub overlay_mode: String,
     pub key_overlay: String,
@@ -132,6 +134,7 @@ impl Default for Config {
             theme: "v4".into(),
             desktop_capture: true,
             buffer_dir: std::env::temp_dir().join("Clipper").join("buf"),
+            buffer_ram: false,
             overlay_mode: "hotkey".into(),
             key_overlay: "Alt+KeyF".into(),
             clipping: true,

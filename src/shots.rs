@@ -104,6 +104,13 @@ fn every_tab() {
     let tall = if open { 3300 } else { 690 };
     f.tab = Tab::Clip;
     shot(&mut f, "clip", 1110, tall, 1.0, &none);
+    f.subs.insert("clip".into(), "clip:l".into());
+    shot(&mut f, "clip-places", 1110, 690, 1.0, &none);
+    f.cfg.buffer_ram = true;
+    f.cfg.theme = "og".into();
+    shot(&mut f, "clip-places-og", 1050, 600, 1.0, &none);
+    (f.cfg.buffer_ram, f.cfg.theme) = (false, "v4".into());
+    f.subs.clear();
     f.tab = Tab::Stats;
     shot(&mut f, "stats", 1110, if open { 1500 } else { 1250 }, 1.0, &none);
     f.cfg.overlay_graphs = vec!["fps".into()];

@@ -431,6 +431,21 @@ impl Front {
             }
             cy += 6.0;
             cy += ui.hint(x, cy, w, &format!("Le buffer réécrit en boucle (`≈ {} Go/h`) sans s'accumuler. Le placer sur un second disque ménage le SSD système.", fr(gh as f64, 1)));
+            cy = self.sw_sep(ui.c, x, cy + 4.0, w);
+            // Buffer en RAM (ram.rs) : taille = segments gardés (durée du buffer + 3 segments de 2 s).
+            let av1 = crate::capture::seg_ext(&self.cfg.encoder) != "ts";
+            let mo = gh * 1000.0 * (self.cfg.buffer_secs as f32 + 6.0) / 3600.0;
+            let hint = if av1 {
+                "Indisponible avec l'AV1 : ses segments ne se lisent qu'une fois fermés.".to_string()
+            } else {
+                format!("Le buffer reste en mémoire (`≈ {} Mo`) au lieu du disque : rien n'est écrit entre deux clips. Un REC s'écrit quand même sur le disque.", thousands(mo.round() as u64))
+            };
+            let on = self.cfg.buffer_ram && !av1;
+            let (hit, hh) = self.sw_row(ui, id("buffer_ram"), x, cy, w, "Buffer en RAM", &hint, on, av1);
+            if hit {
+                self.set("buffer_ram", json!(!on));
+            }
+            cy += hh;
         }
         y = self.grp_end(ui, open, x, cy, w, false);
 
