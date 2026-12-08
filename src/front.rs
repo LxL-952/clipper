@@ -25,6 +25,8 @@ pub enum Tab {
     Stats,
     /// Démarrage, administrateur, puce d'encodage, mode étiré, limites connues.
     Advanced,
+    /// Choix de la mise en page (front_look.rs).
+    Look,
 }
 
 impl Tab {
@@ -38,10 +40,11 @@ impl Tab {
             Tab::Tools => "tools",
             Tab::Stats => "stats",
             Tab::Advanced => "advanced",
+            Tab::Look => "look",
         }
     }
     pub fn parse(s: &str) -> Option<Tab> {
-        [Tab::Home, Tab::Clip, Tab::Audio, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced].into_iter().find(|t| t.name() == s)
+        [Tab::Home, Tab::Clip, Tab::Audio, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced, Tab::Look].into_iter().find(|t| t.name() == s)
     }
 }
 
@@ -214,6 +217,9 @@ pub struct Front {
     // calques
     pub toasts: Vec<Toast>,
     pub intro: Option<Instant>,
+    /// Vidéo d'accueil d'une version personnalisée (« intro.mp4 » à côté de clipper.exe), pas encore vue ;
+    /// vrai une fois la lecture lancée.
+    pub film: Option<(PathBuf, bool)>,
     pub closing: Option<Instant>,
     /// Délai avant le prochain dessin utile (compteur REC, notification qui part, clignotement…).
     pub next: Option<Duration>,
@@ -405,7 +411,8 @@ impl Front {
             vu: Default::default(),
             levels_at: now,
             toasts: vec![],
-            intro: cfg.intro.then_some(now),
+            film: film(),
+            intro: (cfg.intro && film().is_none()).then_some(now),
             closing: None,
             next: None,
             cfg_json: None,
@@ -707,10 +714,12 @@ impl Front {
         ui.begin();
         ui.c.clear(pal::BODY);
         let (w, h) = ui.c.size();
-        if self.update.is_none() {
+        if self.update.is_none() && self.film.is_none() {
             self.keys(ui);
         }
-        if let Some(v) = self.update.clone() {
+        if self.film.is_some() {
+            self.film_layer(ui, w, h);
+        } else         if let Some(v) = self.update.clone() {
             // Nouvelle version publiée : page imposée, ni onglets ni raccourcis tant qu'elle n'est pas installée.
             self.update_page(ui, w, h, &v);
         } else if self.fullscreen && (self.tab == Tab::Videos || (self.tab == Tab::Home && self.home_play)) {
@@ -905,6 +914,7 @@ impl Front {
             Tab::Tools => self.tab_tools(ui, body),
             Tab::Stats => self.tab_stats(ui, body),
             Tab::Advanced => self.tab_advanced(ui, body),
+            Tab::Look => self.tab_look(ui, body),
         }
     }
 
@@ -1204,6 +1214,28 @@ impl Front {
         }
     }
 
+    /// Vidéo d'accueil en plein écran, avec son. Fin, « Passer » ou Échap : plus jamais montrée.
+    fn film_layer(&mut self, ui: &mut Ui, w: f32, h: f32) {
+        let Some((path, started)) = self.film.clone() else { return };
+        if !started {
+            self.player.open_playing(&path, 60.0, 1);
+            self.film = Some((path, true));
+        }
+        let full = r(0.0, 0.0, w, h);
+        ui.c.rect(full, pal::BLACK);
+        self.player.set_size(w * ui.c.s, h * ui.c.s);
+        self.player.draw(ui.c, full, 1.0);
+        let t = &self.player.t;
+        let done = started && t.dur > 0.0 && !t.playing && self.player.pos() >= t.dur - 0.1;
+        let bw = Ui::btn_w("Passer", false, Btn::N);
+        let skip = ui.btn(id("film-skip"), r(w - bw - 24.0, h - 56.0, bw, 32.0), "Passer", None, Btn::N) || ui.i.key("Escape");
+        if done || skip {
+            self.player.close();
+            self.film = None;
+            let _ = std::fs::write(crate::config::dir().join("intro-vue.txt"), "");
+        }
+    }
+
     /// Intro : le trombone tombe et se clipse sur la page (2,7 s, un clic la passe).
     fn intro_layer(&mut self, ui: &mut Ui, w: f32, h: f32) {
         let Some(t0) = self.intro else { return };
@@ -1451,4 +1483,10 @@ pub fn led_col(kind: &str) -> Col {
         "error" | "rec" => pal::REC,
         _ => pal::LINE2,
     }
+}
+
+/// Version personnalisée : « intro.mp4 » posé à côté de clipper.exe par l'installateur, lu au premier lancement.
+fn film() -> Option<(PathBuf, bool)> {
+    let p = std::env::current_exe().ok()?.with_file_name("intro.mp4");
+    (p.exists() && !crate::config::dir().join("intro-vue.txt").exists()).then_some((p, false))
 }

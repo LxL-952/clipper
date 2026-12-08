@@ -15,6 +15,7 @@ mod front_a;
 mod front_b;
 mod front_c;
 mod front_home;
+mod front_look;
 mod front_theme1;
 mod front_theme2;
 mod front_theme3;

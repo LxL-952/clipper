@@ -26,12 +26,13 @@ use crate::widgets::{Btn, Ui, id, idn};
 pub const RAIL_W: f32 = 208.0;
 
 /// Entrées de la barre : onglet, libellé, icône, sous-entrées (affichées quand l'entrée est ouverte).
-const NAV: [(Tab, &str, &str, &[(Tab, &str)]); 5] = [
+const NAV: [(Tab, &str, &str, &[(Tab, &str)]); 6] = [
     (Tab::Home, "Accueil", "home", &[]),
     (Tab::Videos, "Mes vidéos", "video", &[]),
     (Tab::Clip, "Réglages", "sliders", &[(Tab::Clip, "Capture"), (Tab::Audio, "Son"), (Tab::Advanced, "Avancé")]),
     (Tab::Stats, "Performances", "perf", &[]),
     (Tab::Tools, "Outils", "tools", &[(Tab::Tools, "Nettoyage"), (Tab::Drivers, "Pilotes")]),
+    (Tab::Look, "Apparence", "palette", &[]),
 ];
 
 /// Encodeur en un mot, pour l'encadré d'état.

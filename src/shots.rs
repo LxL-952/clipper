@@ -63,8 +63,8 @@ fn idle_tabs_do_not_redraw() {
     let mut c = Canvas::new(1110, 690, 1.0);
     let mut busy = vec![];
     // Apparence par défaut sur tous les onglets, les autres sur leurs pages propres (accueil, vidéos, réglages).
-    let all = [Tab::Home, Tab::Clip, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced];
-    let runs = all.iter().map(|t| ("v4", *t)).chain(crate::front::THEMES[1..].iter().flat_map(|(th, _)| [Tab::Home, Tab::Videos, Tab::Advanced].map(|t| (*th, t))));
+    let all = [Tab::Home, Tab::Clip, Tab::Stats, Tab::Videos, Tab::Drivers, Tab::Tools, Tab::Advanced, Tab::Look];
+    let runs = all.iter().map(|t| ("v4", *t)).chain(crate::front::THEMES[1..].iter().flat_map(|(th, _)| [Tab::Home, Tab::Videos, Tab::Look].map(|t| (*th, t))));
     for (theme, tab) in runs {
         f.cfg.theme = theme.into();
         f.select_tab(tab);
@@ -509,10 +509,32 @@ fn every_theme_reaches_every_tab() {
             (f.closing, f.fullscreen, f.home_play) = (None, false, false);
             seen.insert(format!("{:?}", f.tab));
         }
-        for want in ["Videos", "Clip", "Audio", "Tools", "Drivers", "Stats", "Advanced"] {
+        for want in ["Videos", "Clip", "Audio", "Tools", "Drivers", "Stats", "Advanced", "Look"] {
             assert!(seen.contains(want), "thème {theme} : {want} inaccessible (atteints : {seen:?})");
         }
         println!("thème {theme} : {seen:?}");
+    }
+}
+
+/// Onglet Apparence : depuis chaque thème, un clic sur les cartes mène à chacun des six.
+#[test]
+fn every_theme_can_switch_to_every_theme() {
+    let mut c = Canvas::new(1110, 690, 1.0);
+    for (from, _) in crate::front::THEMES {
+        let mut reached = std::collections::BTreeSet::new();
+        for at in (0..18).flat_map(|x| (2..11).map(move |y| (x as f32 * 60.0 + 30.0, y as f32 * 60.0 + 30.0))) {
+            let mut f = Front::new(&demo(), Arc::new(|| {}));
+            (f.cfg.theme, f.admin_note_closed) = (from.into(), true);
+            f.select_tab(Tab::Look);
+            let mut st = UiState::default();
+            for i in [Input { mouse: at, ..Default::default() }, Input { mouse: at, down: true, pressed: true, ..Default::default() }, Input { mouse: at, released: true, ..Default::default() }] {
+                let mut ui = Ui { c: &mut c, i: &i, s: &mut st, now: std::time::Instant::now() };
+                f.frame(&mut ui);
+                ui.end();
+            }
+            reached.insert(f.cfg.theme.clone());
+        }
+        assert_eq!(reached.len(), crate::front::THEMES.len(), "depuis {from} : {reached:?}");
     }
 }
 
@@ -526,7 +548,7 @@ fn every_theme() {
         f.cfg.theme = theme.into();
         f.on(&Event::Videos(sample(7)));
         f.on(&Event::Driver { status: "update".into(), installed: "621.01".into(), latest: "626.14".into(), error: String::new() });
-        for (tab, name) in [(Tab::Home, "home"), (Tab::Videos, "videos"), (Tab::Clip, "clip"), (Tab::Audio, "audio"), (Tab::Tools, "tools"), (Tab::Advanced, "advanced"), (Tab::Drivers, "drivers"), (Tab::Stats, "stats")] {
+        for (tab, name) in [(Tab::Home, "home"), (Tab::Videos, "videos"), (Tab::Clip, "clip"), (Tab::Audio, "audio"), (Tab::Tools, "tools"), (Tab::Advanced, "advanced"), (Tab::Drivers, "drivers"), (Tab::Stats, "stats"), (Tab::Look, "look")] {
             f.tab = tab;
             shot(&mut f, &format!("{theme}-{name}"), 1110, 690, 1.0, &none);
         }
@@ -540,6 +562,8 @@ fn every_theme() {
         shot(&mut f, &format!("{theme}-videos-125"), 1313, 750, 1.25, &none);
         f.tab = Tab::Advanced;
         shot(&mut f, &format!("{theme}-advanced-min"), 1050, 600, 1.0, &none);
+        f.tab = Tab::Look;
+        shot(&mut f, &format!("{theme}-look-min"), 1050, 600, 1.0, &none);
     }
 }
 

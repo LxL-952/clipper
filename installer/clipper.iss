@@ -2,11 +2,13 @@
 ; Compiler : cargo build --release, une fois powershell -File installer\fetch-presentmon.ps1, puis
 ;   ISCC.exe /DBin=D:\ct\release installer\clipper.iss
 ; Résultat : installer\out\Clipper-Setup-<version>.exe
+; Version personnalisée : /DIntro=C:\chemin\intro.mp4 ajoute une vidéo d'accueil lue au premier lancement
+;   (installateur « Clipper-Setup-<version>-perso.exe »).
 
 #ifndef Bin
   #define Bin "..\target\release"
 #endif
-#define AppVersion "2.1.0"
+#define AppVersion "2.2.0"
 
 [Setup]
 AppId={{6B1E3F52-8C0A-4C1D-9E57-3A1C2F0B7D41}
@@ -24,7 +26,11 @@ LicenseFile=conditions.txt
 SetupIconFile={#Bin}\clipper.ico
 UninstallDisplayIcon={app}\clipper.exe
 OutputDir=out
+#ifdef Intro
+OutputBaseFilename=Clipper-Setup-{#AppVersion}-perso
+#else
 OutputBaseFilename=Clipper-Setup-{#AppVersion}
+#endif
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -44,6 +50,9 @@ Name: "ffmpeg"; Description: "Installer FFmpeg avec winget (nécessaire pour enr
 
 [Files]
 Source: "{#Bin}\clipper.exe"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef Intro
+Source: "{#Intro}"; DestDir: "{app}"; DestName: "intro.mp4"; Flags: ignoreversion
+#endif
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 ; PresentMon d'Intel (licence MIT) : FPS de l'overlay pour DirectX, Vulkan et OpenGL. Voir fetch-presentmon.ps1.
 Source: "vendor\presentmon.exe"; DestDir: "{app}"; Flags: ignoreversion

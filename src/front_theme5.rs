@@ -20,11 +20,12 @@ fn last_words(s: u32) -> String {
 }
 
 /// Onglets de la barre du haut : onglet d'entrée, libellé, sous-onglets (colonne de gauche).
-pub const NAV: [(Tab, &str, &[(Tab, &str)]); 4] = [
+pub const NAV: [(Tab, &str, &[(Tab, &str)]); 5] = [
     (Tab::Videos, "Clips", &[]),
     (Tab::Clip, "Réglages", &[(Tab::Clip, "Capture"), (Tab::Audio, "Son"), (Tab::Advanced, "Raccourcis et système")]),
     (Tab::Stats, "FPS", &[]),
     (Tab::Tools, "Outils", &[(Tab::Tools, "Nettoyage"), (Tab::Drivers, "Pilotes")]),
+    (Tab::Look, "Apparence", &[]),
 ];
 
 /// Groupe (onglet du haut) d'un onglet. L'ancien Accueil fait partie de Clips.

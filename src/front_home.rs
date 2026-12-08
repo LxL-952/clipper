@@ -26,12 +26,13 @@ fn last_words(s: u32) -> String {
 }
 
 /// Entrées de la navigation : onglet, libellé, icône, sous-onglets (pilules en haut du panneau).
-const NAV: [(Tab, &str, &str, &[(Tab, &str)]); 5] = [
+const NAV: [(Tab, &str, &str, &[(Tab, &str)]); 6] = [
     (Tab::Home, "Accueil", "home", &[]),
     (Tab::Videos, "Vidéos", "video", &[]),
     (Tab::Clip, "Réglages", "sliders", &[(Tab::Clip, "Capture"), (Tab::Audio, "Son"), (Tab::Advanced, "Raccourcis et système")]),
     (Tab::Stats, "FPS", "perf", &[]),
     (Tab::Tools, "Outils", "tools", &[(Tab::Tools, "Nettoyage"), (Tab::Drivers, "Pilotes")]),
+    (Tab::Look, "Apparence", "palette", &[]),
 ];
 
 fn group(t: Tab) -> Option<usize> {
