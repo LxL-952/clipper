@@ -29,7 +29,7 @@ pub fn make_strip(cfg: &Config, clip: &Path) -> bool {
     c.args(["-loglevel", "quiet", "-skip_frame", "nokey", "-i"]).arg(clip);
     // 256x144 en JPEG q 3, réduit en lanczos (avant : 160x90 en q 6, flou dès 125 % et pâteux).
     let (w, h) = (crate::preview::TW, crate::preview::TH);
-    c.args(["-an", "-sn", "-vf", &format!("fps=1/{iv},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,tile=10x{rows}"), "-frames:v", "1", "-q:v", "3", "-y"]);
+    c.args(["-an", "-sn", "-vf", &format!("fps=1/{iv},scale=iw*sar:ih,setsar=1,scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,tile=10x{rows}"), "-frames:v", "1", "-q:v", "3", "-y"]);
     c.arg(strip_path(clip));
     let Ok(mut ch) = c.spawn() else { return false };
     let ok = ch.wait().is_ok_and(|s| s.success());
@@ -81,7 +81,7 @@ fn make_thumb_now(cfg: &Config, clip: &Path) -> bool {
         t.creation_flags(crate::proc::hidden(crate::proc::Priority::Idle));
         // 640 px de large en JPEG q 3, réduit en lanczos : net sur la grande vignette de l'accueil et à 150 %.
         // Avant : 320 px, qualité JPEG par défaut de ffmpeg (blocs visibles), agrandi à l'écran.
-        t.args(["-loglevel", "quiet", "-threads", "1", "-ss", at, "-i"]).arg(clip).args(["-frames:v", "1", "-vf", "scale=640:-2:flags=lanczos", "-q:v", "3", "-y"]).arg(&out);
+        t.args(["-loglevel", "quiet", "-threads", "1", "-ss", at, "-i"]).arg(clip).args(["-frames:v", "1", "-vf", "scale=iw*sar:ih,setsar=1,scale=640:-2:flags=lanczos", "-q:v", "3", "-y"]).arg(&out);
         if crate::capture::run_now(t) && out.exists() {
             let _ = std::fs::remove_file(dir().join(format!("{}.jpg", thumb_key(clip)))); // ancienne miniature 320 px
             return true;

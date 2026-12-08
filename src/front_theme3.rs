@@ -381,7 +381,7 @@ impl Front {
                     dy += 30.0;
                     let game = game_of(&path, &self.cfg.out_dir);
                     let mut meta = format!("{} · {} · {}", when(date), dur(secs), bytes(size));
-                    if !game.is_empty() {
+                    if !game.is_empty() && game != title_of(&name) {
                         meta = format!("{game} · {meta}");
                     }
                     ui.c.text_cut(dx, dy, 18.0, dw, &meta, F::s(12.0, 400), pal::TEXT3);
@@ -555,7 +555,8 @@ impl Front {
             let nx = tq.right() + 12.0;
             let nw = cx - 12.0 - nx;
             let game = game_of(path, &out_dir);
-            let game = if !game.is_empty() { game } else if *rec { "REC".to_string() } else { "Clip".to_string() };
+            // Titre déjà égal au jeu (« VALORANT 07-12-2026 22h38 ») : sous-titre = Clip ou REC, pas le jeu en double.
+            let game = if !game.is_empty() && game != title_of(name) { game } else if *rec { "REC".to_string() } else { "Clip".to_string() };
             ui.c.text_cut(nx, q.y + 3.0, 17.0, nw, &title_of(name), F::s(12.5, 600), if on { pal::TEXT } else { pal::TEXT2 });
             let sub = if wide { game } else { format!("{game} · {} · {}", bytes(*size), when(*date)) };
             ui.c.text_cut(nx, q.y + 19.0, 16.0, nw, &sub, F::s(11.5, 400), pal::OFF);

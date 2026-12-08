@@ -567,7 +567,7 @@ impl Player {
     /// à toutes les tailles (la miniature de 640 px, agrandie en plein écran, était floue). Prête : fenêtre réveillée.
     pub fn poster(&self, file: &Path, (w, h): (u32, u32)) -> Arc<Mutex<Option<Vec<u8>>>> {
         let out = Arc::new(Mutex::new(None));
-        let vf = format!("scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},format=bgra");
+        let vf = format!("scale=iw*sar:ih,setsar=1,scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},format=bgra");
         let mut a = head(1.0);
         a.push(file.into());
         a.extend(["-map", "0:v:0", "-an", "-sn", "-frames:v", "1", "-vf", vf.as_str(), "-f", "rawvideo", "-"].map(OsString::from));
@@ -630,6 +630,12 @@ fn head(t: f64) -> Vec<OsString> {
 }
 
 /// Filtre commun : image entière dans le cadre, bandes noires autour si le format diffère.
+/// Réduction à la taille du lecteur selon le ratio d'affichage (`sar`) : un clip étiré 1280x960 déclaré 16:9
+/// s'affiche en 16:9, comme dans les autres lecteurs (avant : en 4:3 entre deux bandes noires).
+fn fit((w, h): (u32, u32), flags: &str) -> String {
+    format!("scale=w='min({w},{h}*iw*sar/ih)':h='min({h},{w}*ih/(iw*sar))':flags={flags},setsar=1")
+}
+
 fn pad((w, h): (u32, u32)) -> String {
     format!("pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=bgra")
 }
@@ -637,7 +643,7 @@ fn pad((w, h): (u32, u32)) -> String {
 /// Une seule image au point `t`, à la taille du lecteur. Lanczos : réduction la plus nette (bicubique
 /// laissait l'aperçu un peu flou).
 fn still_args(file: &Path, t: f64, (w, h): (u32, u32)) -> Vec<OsString> {
-    let vf = format!("scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos+accurate_rnd,{}", pad((w, h)));
+    let vf = format!("{},{}", fit((w, h), "lanczos+accurate_rnd"), pad((w, h)));
     let mut a = head(t);
     a.push(file.into());
     a.extend(["-map", "0:v:0", "-an", "-sn", "-frames:v", "1", "-vf", vf.as_str(), "-f", "rawvideo", "-"].map(OsString::from));
@@ -654,7 +660,7 @@ fn still_args(file: &Path, t: f64, (w, h): (u32, u32)) -> Vec<OsString> {
 /// cuda et 2,2 s pour d3d11va ; ~150 images/s décodées en 1696x954 (~0,5 cœur en lecture).
 fn video_args(file: &Path, base: f64, (w, h): (u32, u32)) -> Vec<OsString> {
     // start_time=0 : la 1re image est celle du point visé, comme le 1er échantillon du son (voir audio_args).
-    let vf = format!("fps={PLAY_FPS}:start_time=0,scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,{}", pad((w, h)));
+    let vf = format!("fps={PLAY_FPS}:start_time=0,{},{}", fit((w, h), "lanczos"), pad((w, h)));
     let mut a = head(base);
     a.push(file.into());
     a.extend(["-map", "0:v:0", "-an", "-sn", "-vf", vf.as_str(), "-f", "rawvideo", "-"].map(OsString::from));
@@ -858,9 +864,9 @@ mod tests {
     fn still_is_one_frame_and_playback_is_60_fps_at_the_player_size() {
         let f = Path::new("c.mp4");
         let s = line(still_args(f, 0.0, (594, 334)));
-        assert!(s.contains("-frames:v 1") && s.contains("scale=594:334") && s.contains("pad=594:334"), "{s}");
+        assert!(s.contains("-frames:v 1") && s.contains("min(594,334*iw*sar/ih)") && s.contains("pad=594:334"), "{s}");
         let v = line(video_args(f, 0.0, (594, 334)));
-        assert!(v.contains("fps=60:start_time=0,scale=594:334") && !v.contains("hwaccel") && !v.contains("-frames:v"), "{v}");
+        assert!(v.contains("fps=60:start_time=0,scale=w='min(594,334*iw*sar/ih)'") && !v.contains("hwaccel") && !v.contains("-frames:v"), "{v}");
     }
 
     /// Son qui commence 0,5 s après l'image dans le fichier : le lecteur doit sortir 0,5 s de silence avant
